@@ -246,6 +246,13 @@ struct InventoryListView: View {
                         }
                         .accessibilityLabel("Expiring")
 
+                        NavigationLink {
+                            ConsumedHistoryView()
+                        } label: {
+                            Image(systemName: "clock.arrow.circlepath")
+                        }
+                        .accessibilityLabel("Consumed History")
+
                         Button(action: { showingScanner = true }) {
                             Image(systemName: "qrcode.viewfinder")
                                 .accessibilityLabel("Scan")

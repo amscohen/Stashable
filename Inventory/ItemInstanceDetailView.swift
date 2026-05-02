@@ -54,15 +54,27 @@ struct ItemInstanceDetailView: View {
             // alongside the QR value they act on, so they don't get
             // duplicated up here.
             Section {
-                Button {
-                    consume()
-                } label: {
-                    Label("Consume", systemImage: "minus.circle.fill")
-                        .frame(maxWidth: .infinity)
+                if instance.isActive {
+                    Button {
+                        consume()
+                    } label: {
+                        Label("Consume", systemImage: "minus.circle.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.red)
+                    .controlSize(.large)
+                } else {
+                    Button {
+                        restore()
+                    } label: {
+                        Label("Restore", systemImage: "arrow.uturn.backward.circle.fill")
+                            .frame(maxWidth: .infinity)
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(.green)
+                    .controlSize(.large)
                 }
-                .buttonStyle(.borderedProminent)
-                .tint(.red)
-                .controlSize(.large)
             }
             .listRowInsets(EdgeInsets(top: 8, leading: 16, bottom: 8, trailing: 16))
             .listRowBackground(Color.clear)
@@ -309,6 +321,16 @@ struct ItemInstanceDetailView: View {
         // Active-inventory views won't show this row anymore — pop the
         // detail view so the user lands somewhere meaningful.
         dismiss()
+    }
+
+    /// Inverse of `consume`. Reachable when the user opened a row from
+    /// `ConsumedHistoryView` and decided the consume was a mistake.
+    /// Stays on the detail screen so the user can verify the row is
+    /// back to active before navigating away.
+    private func restore() {
+        InventoryMutations.unconsume(instance, in: modelContext)
+        try? modelContext.save()
+        UINotificationFeedbackGenerator().notificationOccurred(.success)
     }
 
     private func commitMeasurement() {

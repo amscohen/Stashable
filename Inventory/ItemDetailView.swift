@@ -316,13 +316,52 @@ struct ItemDetailView: View {
                     }
                 }
 
+                consumedHistoryRow
+
                 Button("Manage Units") { showingStorageManager = true }
                     .foregroundColor(.blue)
             }
         } else if !isEditing {
             Section("Units") {
+                consumedHistoryRow
+
                 Button("Manage Units") { showingStorageManager = true }
                     .foregroundColor(.blue)
+            }
+        }
+    }
+
+    /// Per-item drilldown into this item's consumed history. Hidden
+    /// when nothing has been consumed — no point in a "0 units" row
+    /// that just adds noise. Tapping pushes a list of consumed
+    /// instances; from there the user can open any one and Restore.
+    @ViewBuilder
+    private var consumedHistoryRow: some View {
+        let consumed = item.instances.filter { $0.isConsumed }
+        if !consumed.isEmpty {
+            let lastConsumedAt = consumed
+                .compactMap(\.consumedDate)
+                .max()
+            NavigationLink {
+                ItemInstanceListView(
+                    title: "\(item.name) — Consumed",
+                    instances: consumed
+                )
+            } label: {
+                HStack {
+                    VStack(alignment: .leading) {
+                        Text("Consumed").font(.headline)
+                        if let lastConsumedAt {
+                            Text(lastConsumedAt, format: .dateTime.month(.abbreviated).day().year())
+                                .font(.caption)
+                                .foregroundColor(.secondary)
+                        }
+                    }
+                    Spacer()
+                    Text("\(consumed.count)")
+                        .font(.title2).fontWeight(.semibold).foregroundColor(.secondary)
+                }
+                .padding(.vertical, 2)
             }
         }
     }
