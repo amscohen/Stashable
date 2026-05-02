@@ -1,0 +1,226 @@
+//
+//  PersistenceLoaderTests.swift
+//  InventoryTests
+//
+//  Coverage for the safety-net surfaces — pre-launch SQLite snapshots
+//  and post-launch JSON auto-backups. These were untested before
+//  Phase 1 of the V5 migration plan, even though they're the user's
+//  recovery path if a future schema migration fails. Each test points
+//  `PersistenceLoader.overrideBaseDirectory` at a fresh temp dir so
+//  the user's real Application Support is never touched.
+//
+
+import Testing
+import Foundation
+import SwiftData
+@testable import Stashable
+
+@Suite("PersistenceLoader recovery surfaces", .serialized)
+@MainActor
+struct PersistenceLoaderTests {
+
+    // MARK: - Setup
+
+    /// One temp base dir per test run. `setup` returns it; `teardown`
+    /// removes it. Tests should always call `teardown(base)` in a
+    /// `defer` so a failure mid-test doesn't leak directories.
+    private func setup() throws -> URL {
+        let base = FileManager.default.temporaryDirectory
+            .appendingPathComponent("PersistenceLoaderTests-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+        PersistenceLoader.overrideBaseDirectory = base
+        return base
+    }
+
+    private func teardown(_ base: URL) {
+        PersistenceLoader.overrideBaseDirectory = nil
+        try? FileManager.default.removeItem(at: base)
+    }
+
+    /// Build a real disk-backed container at `defaultStoreURL`,
+    /// optionally seeded with one Item so the JSON auto-backup has
+    /// something to encode.
+    private func makeLiveContainer(seedItemNamed name: String? = nil) throws -> ModelContainer {
+        let schema = Schema(versionedSchema: InventorySchemaV5.self)
+        let url = PersistenceLoader.defaultStoreURL!
+        let config = ModelConfiguration(
+            schema: schema,
+            url: url,
+            cloudKitDatabase: .none
+        )
+        let container = try ModelContainer(for: schema, configurations: [config])
+        if let name {
+            container.mainContext.insert(Item(name: name))
+            try container.mainContext.save()
+        }
+        return container
+    }
+
+    // MARK: - Snapshot
+
+    @Test("snapshotStoreOnDisk creates a timestamped folder containing the SQLite files")
+    func snapshotCreatesFolder() throws {
+        let base = try setup()
+        defer { teardown(base) }
+
+        // Write a real store so snapshot has something to copy.
+        _ = try makeLiveContainer(seedItemNamed: "Snapshot subject")
+
+        PersistenceLoader.snapshotStoreOnDisk()
+
+        let snapshots = PersistenceLoader.storeSnapshots()
+        #expect(snapshots.count == 1, "Expected exactly one snapshot folder")
+        let folder = snapshots[0]
+        // SQLite WAL-mode store has three companion files; at least
+        // the main `default.store` must exist for the snapshot to be
+        // restorable.
+        let mainStore = folder.appendingPathComponent("default.store")
+        #expect(FileManager.default.fileExists(atPath: mainStore.path),
+                "Snapshot must contain default.store")
+    }
+
+    @Test("snapshotStoreOnDisk is a no-op when there's no store on disk yet")
+    func snapshotNoOpOnFirstLaunch() throws {
+        let base = try setup()
+        defer { teardown(base) }
+
+        // No live container — pristine base dir.
+        PersistenceLoader.snapshotStoreOnDisk()
+        #expect(PersistenceLoader.storeSnapshots().isEmpty)
+    }
+
+    @Test("Snapshots beyond retention are pruned, oldest-first")
+    func snapshotPruningHonorsRetention() throws {
+        let base = try setup()
+        defer { teardown(base) }
+
+        _ = try makeLiveContainer(seedItemNamed: "Pruning subject")
+
+        // Take several snapshots, sleeping a hair between so
+        // mod-times are distinguishable.
+        for _ in 0..<(PersistenceLoader.storeSnapshotRetention + 2) {
+            PersistenceLoader.snapshotStoreOnDisk()
+            // Folder names embed a yyyyMMdd-HHmmss timestamp; need at
+            // least one second between writes for unique names.
+            Thread.sleep(forTimeInterval: 1.05)
+        }
+
+        let snapshots = PersistenceLoader.storeSnapshots()
+        #expect(snapshots.count == PersistenceLoader.storeSnapshotRetention,
+                "Pruning should leave exactly `storeSnapshotRetention` folders")
+    }
+
+    @Test("restoreStoreSnapshot replaces the live store with the snapshot's contents")
+    func restoreReplacesLiveStore() throws {
+        let base = try setup()
+        defer { teardown(base) }
+
+        // Open container, seed an item, snapshot the state.
+        _ = try makeLiveContainer(seedItemNamed: "Original")
+        PersistenceLoader.snapshotStoreOnDisk()
+
+        // Now mutate: insert a second item, save, release.
+        do {
+            let schema = Schema(versionedSchema: InventorySchemaV5.self)
+            let config = ModelConfiguration(
+                schema: schema,
+                url: PersistenceLoader.defaultStoreURL!,
+                cloudKitDatabase: .none
+            )
+            let mutated = try ModelContainer(for: schema, configurations: [config])
+            mutated.mainContext.insert(Item(name: "Mutated addition"))
+            try mutated.mainContext.save()
+            // Confirm two items exist now.
+            let count = try mutated.mainContext.fetch(FetchDescriptor<Item>()).count
+            #expect(count == 2)
+        }
+
+        // Restore from the snapshot.
+        guard let snapshot = PersistenceLoader.storeSnapshots().first else {
+            Issue.record("Snapshot missing — cannot restore")
+            return
+        }
+        try PersistenceLoader.restoreStoreSnapshot(snapshot)
+
+        // Reopen and verify only the original item is present.
+        let restored = try makeLiveContainer()
+        let items = try restored.mainContext.fetch(FetchDescriptor<Item>())
+        #expect(items.count == 1)
+        #expect(items.first?.name == "Original")
+    }
+
+    // MARK: - Auto-backup (JSON)
+
+    @Test("writeAutoBackup produces a JSON file decodable as InventoryBackup")
+    func autoBackupRoundTrip() async throws {
+        let base = try setup()
+        defer { teardown(base) }
+
+        let container = try makeLiveContainer(seedItemNamed: "Round-trip")
+
+        try PersistenceLoader.writeAutoBackup(from: container)
+
+        let files = PersistenceLoader.autoBackupFiles()
+        #expect(files.count == 1)
+
+        let url = try #require(files.first)
+        let data = try Data(contentsOf: url)
+        let backup = try InventoryBackupService.decode(data)
+        #expect(backup.items.count == 1)
+        #expect(backup.items.first?.name == "Round-trip")
+    }
+
+    @Test("Auto-backup retention prunes oldest files")
+    func autoBackupRetention() async throws {
+        let base = try setup()
+        defer { teardown(base) }
+
+        let container = try makeLiveContainer(seedItemNamed: "Retention")
+
+        // Filenames embed seconds — sleep between writes so we get
+        // distinct names AND distinct mod-times for the sort.
+        for _ in 0..<(PersistenceLoader.autoBackupRetention + 2) {
+            try PersistenceLoader.writeAutoBackup(from: container)
+            Thread.sleep(forTimeInterval: 1.05)
+        }
+
+        let files = PersistenceLoader.autoBackupFiles()
+        #expect(files.count == PersistenceLoader.autoBackupRetention,
+                "Pruning should leave exactly `autoBackupRetention` files")
+    }
+
+    @Test("autoBackupFiles returns newest first")
+    func autoBackupFilesNewestFirst() async throws {
+        let base = try setup()
+        defer { teardown(base) }
+
+        let container = try makeLiveContainer(seedItemNamed: "Order")
+
+        try PersistenceLoader.writeAutoBackup(from: container)
+        Thread.sleep(forTimeInterval: 1.05)
+        try PersistenceLoader.writeAutoBackup(from: container)
+
+        let files = PersistenceLoader.autoBackupFiles()
+        #expect(files.count == 2)
+        let firstDate = (try? files[0].resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        let secondDate = (try? files[1].resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        #expect(firstDate != nil && secondDate != nil)
+        #expect(firstDate! > secondDate!, "First entry should be newest")
+    }
+
+    // MARK: - Reset
+
+    @Test("removeStoreOnDisk wipes the store and supporting files")
+    func removeWipesStore() throws {
+        let base = try setup()
+        defer { teardown(base) }
+
+        _ = try makeLiveContainer(seedItemNamed: "To be removed")
+        let storeURL = PersistenceLoader.defaultStoreURL!
+        #expect(FileManager.default.fileExists(atPath: storeURL.path))
+
+        try PersistenceLoader.removeStoreOnDisk()
+
+        #expect(!FileManager.default.fileExists(atPath: storeURL.path))
+    }
+}

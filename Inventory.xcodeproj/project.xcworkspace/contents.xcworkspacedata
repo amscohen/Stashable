@@ -4,4 +4,25 @@
    <FileRef
       location = "self:">
    </FileRef>
+   <FileRef
+      location = "group:ItemTests.swift">
+   </FileRef>
+   <FileRef
+      location = "group:BinTests.swift">
+   </FileRef>
+   <FileRef
+      location = "group:TagTests.swift">
+   </FileRef>
+   <FileRef
+      location = "group:BarcodeGeneratorTests.swift">
+   </FileRef>
+   <FileRef
+      location = "group:InventoryIntegrationTests.swift">
+   </FileRef>
+   <FileRef
+      location = "group:InventoryValidationTests.swift">
+   </FileRef>
+   <FileRef
+      location = "group:TestUtilities.swift">
+   </FileRef>
 </Workspace>

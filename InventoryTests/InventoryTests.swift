@@ -6,7 +6,7 @@
 //
 
 import XCTest
-@testable import Inventory
+@testable import Stashable
 
 final class InventoryTests: XCTestCase {
 

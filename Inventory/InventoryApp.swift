@@ -9,24 +9,368 @@ import SwiftUI
 import SwiftData
 
 @main
-struct InventoryApp: App {
-    var sharedModelContainer: ModelContainer = {
-        let schema = Schema([
-            Item.self,
-        ])
-        let modelConfiguration = ModelConfiguration(schema: schema, isStoredInMemoryOnly: false)
-
-        do {
-            return try ModelContainer(for: schema, configurations: [modelConfiguration])
-        } catch {
-            fatalError("Could not create ModelContainer: \(error)")
-        }
-    }()
-
+struct StashableApp: App {
     var body: some Scene {
         WindowGroup {
-            ContentView()
+            PersistenceRoot()
         }
-        .modelContainer(sharedModelContainer)
+    }
+}
+
+/// Owns the SwiftData container lifecycle at launch.
+///
+/// The previous implementation silently fell back to an in-memory container
+/// when disk store init failed. That hid real problems (schema mismatches,
+/// migration bugs, file corruption) and — worse — let the user edit data
+/// that would be thrown away on the next successful launch, because the
+/// real on-disk store reappears the moment the underlying issue resolves.
+///
+/// This view surfaces the failure explicitly and refuses to present the
+/// normal UI until the user picks a recovery action (import a backup or
+/// reset). That way edits can't be made against a store the app knows will
+/// be discarded.
+struct PersistenceRoot: View {
+    @State private var state: LoadState = .initializing
+
+    enum LoadState {
+        case initializing
+        case ready(ModelContainer)
+        case failed(Error)
+    }
+
+    var body: some View {
+        Group {
+            switch state {
+            case .initializing:
+                ProgressView("Opening inventory…")
+                    .task { load() }
+            case .ready(let container):
+                ContentView()
+                    .modelContainer(container)
+            case .failed(let error):
+                PersistenceFailureView(error: error) { container in
+                    state = .ready(container)
+                }
+            }
+        }
+    }
+
+    private func load() {
+        do {
+            let container = try PersistenceLoader.makeContainer()
+            #if DEBUG
+            // V4 dual-write soak: surface any drift between the new
+            // `Item.instances` count and the legacy `unallocatedQuantity`
+            // + `binStorages.quantityInBin` total. Drift = a mutation
+            // site bypassed `InventoryMutations` and the V5 cleanup
+            // migration will refuse to drop the legacy fields. Debug-only
+            // so users aren't crashed by an inconsistency in shipping
+            // builds; the V5 willMigrate guard is the production safety net.
+            let report = InventoryConsistency.check(in: container.mainContext)
+            if !report.isEmpty {
+                for drift in report.drifts {
+                    print("⚠️  Dual-write drift on \(drift.itemName): " +
+                          "instances=\(drift.newCount), legacy=\(drift.legacyCount)")
+                }
+                assertionFailure("V4 dual-write drift detected — see console for details.")
+            }
+            #endif
+            state = .ready(container)
+            // Snapshot a JSON backup right after the container loads.
+            // If a future schema migration ever fails to open the
+            // store, the recovery view can surface this file so the
+            // user doesn't have to choose between "lose everything"
+            // and "manually export before each upgrade." Detached so
+            // launch isn't blocked on encoding/disk I/O.
+            Task.detached(priority: .utility) {
+                await PersistenceLoader.writeAutoBackupQuietly(from: container)
+            }
+        } catch {
+            // Intentionally do NOT fall back to in-memory. See the class
+            // comment above for why.
+            print("ModelContainer init failed: \(error)")
+            state = .failed(error)
+        }
+    }
+}
+
+/// Helpers for creating and (if needed) tearing down the SwiftData store.
+/// Kept outside the view so `PersistenceFailureView` can also use them
+/// during recovery.
+enum PersistenceLoader {
+    /// Build the primary on-disk container. Throws if SwiftData can't open
+    /// or migrate the store — the caller (PersistenceRoot) turns that into
+    /// a `.failed` state rather than a fatal error.
+    static func makeContainer() throws -> ModelContainer {
+        // Defense in depth: copy the SQLite store + sidecars + external
+        // data to a timestamped snapshot folder *before* opening it. If
+        // a future schema migration corrupts the store mid-flight, this
+        // is our raw byte-level recovery point. The cost is one
+        // file-copy per launch (cheap; bounded by retention).
+        snapshotStoreOnDisk()
+
+        let schema = Schema(versionedSchema: InventorySchemaV5.self)
+        // Local-only store. To enable CloudKit sync later, swap the line
+        // below to `.private("iCloud.HW.Inventory")` and complete the
+        // manual setup (iCloud capability, container registration, schema
+        // deploy). The models already carry CloudKit-compatible defaults.
+        let config = ModelConfiguration(
+            schema: schema,
+            isStoredInMemoryOnly: false,
+            allowsSave: true,
+            cloudKitDatabase: .none
+        )
+        // V5 is a label-only promotion of V4 — same `@Model` classes,
+        // new `versionIdentifier`. Existing V4 stores match V5's hash
+        // and open as no-ops. Older V1/V2/V3 stores walk to V4 via the
+        // migration plan and SwiftData lightweight-promotes the result
+        // to V5 (same shape). If migration ever throws, the recovery
+        // view restores from the JSON auto-backup.
+        return try ModelContainer(
+            for: schema,
+            migrationPlan: InventoryMigrationPlan.self,
+            configurations: [config]
+        )
+    }
+
+    /// Test hook — when set, every persistence helper resolves paths
+    /// against this directory instead of `Application Support`. Lets
+    /// `PersistenceLoaderTests` exercise snapshot / auto-backup /
+    /// restore flows against a temp dir without touching the user's
+    /// real store. Always nil in production builds.
+    nonisolated(unsafe) static var overrideBaseDirectory: URL?
+
+    /// Single source for the base directory holding the store, the
+    /// auto-backups folder, and the snapshots folder. Production
+    /// reads `Application Support`; tests can redirect via
+    /// `overrideBaseDirectory`.
+    private static var baseDirectory: URL? {
+        if let override = overrideBaseDirectory { return override }
+        return try? FileManager.default.url(
+            for: .applicationSupportDirectory,
+            in: .userDomainMask,
+            appropriateFor: nil,
+            create: true
+        )
+    }
+
+    /// Path to the SwiftData sqlite file. Nil only on badly sandboxed
+    /// builds where Application Support can't be located.
+    static var defaultStoreURL: URL? {
+        baseDirectory?.appendingPathComponent("default.store")
+    }
+
+    // MARK: - Auto-backup
+
+    /// Directory holding rotating JSON snapshots taken on every
+    /// successful launch. Lives next to the SwiftData store so it
+    /// travels with the app sandbox. Created on demand.
+    static var autoBackupDirectory: URL? {
+        guard let base = baseDirectory else { return nil }
+        let dir = base.appendingPathComponent("auto-backups", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
+
+    /// Cap on how many launch backups to retain. Older ones are pruned
+    /// after each successful write. Five gives a few rollback points
+    /// without using meaningful disk for typical inventory sizes.
+    static let autoBackupRetention = 5
+
+    /// All existing auto-backup files, newest first.
+    static func autoBackupFiles() -> [URL] {
+        guard let dir = autoBackupDirectory,
+              let entries = try? FileManager.default.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.contentModificationDateKey]
+              ) else { return [] }
+        return entries
+            .filter { $0.pathExtension == "json" }
+            .sorted { lhs, rhs in
+                let l = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                let r = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                return l > r
+            }
+    }
+
+    /// Write a fresh auto-backup and prune older ones to retention.
+    /// Errors are swallowed and logged — auto-backup is best-effort,
+    /// not a launch-blocking step. The "quietly" suffix exists so a
+    /// future strict variant can throw without breaking the launch
+    /// path.
+    @MainActor
+    static func writeAutoBackupQuietly(from container: ModelContainer) async {
+        do {
+            try writeAutoBackup(from: container)
+        } catch {
+            print("Auto-backup failed: \(error)")
+        }
+    }
+
+    @MainActor
+    static func writeAutoBackup(from container: ModelContainer) throws {
+        guard let dir = autoBackupDirectory else { return }
+        let backup = try InventoryBackupService.export(from: container.mainContext)
+        let data = try InventoryBackupService.encode(backup)
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let filename = "auto-\(formatter.string(from: Date())).json"
+        let url = dir.appendingPathComponent(filename)
+        try data.write(to: url, options: .atomic)
+        pruneAutoBackups()
+    }
+
+    /// Delete auto-backups older than the retention count.
+    static func pruneAutoBackups() {
+        let files = autoBackupFiles()
+        guard files.count > autoBackupRetention else { return }
+        for stale in files.dropFirst(autoBackupRetention) {
+            try? FileManager.default.removeItem(at: stale)
+        }
+    }
+
+    // MARK: - Store snapshots (file-level safety net)
+
+    /// Directory holding rotating raw-SQLite snapshots taken right
+    /// before each container open. Distinct from `autoBackupDirectory`
+    /// (which holds JSON exports): snapshots preserve the literal
+    /// on-disk bytes including external-storage blobs, so even a
+    /// botched schema migration can be undone by copying the snapshot
+    /// back over the live store.
+    static var storeSnapshotsDirectory: URL? {
+        guard let base = baseDirectory else { return nil }
+        let dir = base.appendingPathComponent("store-snapshots", isDirectory: true)
+        if !FileManager.default.fileExists(atPath: dir.path) {
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        }
+        return dir
+    }
+
+    /// Cap on retained snapshots. Three keeps two prior good launches
+    /// in addition to the snapshot taken at the current launch start.
+    static let storeSnapshotRetention = 3
+
+    /// All existing snapshot folders, newest first.
+    static func storeSnapshots() -> [URL] {
+        guard let dir = storeSnapshotsDirectory,
+              let entries = try? FileManager.default.contentsOfDirectory(
+                at: dir,
+                includingPropertiesForKeys: [.contentModificationDateKey]
+              ) else { return [] }
+        return entries
+            .filter { $0.hasDirectoryPath }
+            .sorted { lhs, rhs in
+                let l = (try? lhs.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                let r = (try? rhs.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate ?? .distantPast
+                return l > r
+            }
+    }
+
+    /// Copy the live store + sidecars + external-data dir into a
+    /// timestamped snapshot folder. Best-effort — never throws,
+    /// errors are logged. No-op when there's no store yet (first
+    /// launch).
+    static func snapshotStoreOnDisk() {
+        guard let storeURL = defaultStoreURL,
+              let snapDir = storeSnapshotsDirectory else { return }
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: storeURL.path) else { return }
+
+        let formatter = DateFormatter()
+        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        let folder = snapDir.appendingPathComponent(
+            "snapshot-\(formatter.string(from: Date()))",
+            isDirectory: true
+        )
+
+        do {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            let baseDir = storeURL.deletingLastPathComponent()
+            let baseName = storeURL.lastPathComponent
+            // SQLite WAL-mode store: main file + `-shm` + `-wal`. All three
+            // are needed for an open-able copy.
+            for fname in [baseName, baseName + "-shm", baseName + "-wal"] {
+                let src = baseDir.appendingPathComponent(fname)
+                if fm.fileExists(atPath: src.path) {
+                    try fm.copyItem(at: src, to: folder.appendingPathComponent(fname))
+                }
+            }
+            // Photos and other `@Attribute(.externalStorage)` blobs live
+            // in this sibling directory. Snapshotting the SQLite without
+            // it would orphan every photo on restore.
+            let externalData = baseDir.appendingPathComponent("_EXTERNAL_DATA")
+            if fm.fileExists(atPath: externalData.path) {
+                try fm.copyItem(
+                    at: externalData,
+                    to: folder.appendingPathComponent("_EXTERNAL_DATA")
+                )
+            }
+            pruneStoreSnapshots()
+        } catch {
+            // Snapshot is best-effort safety; don't block launch on it.
+            print("Store snapshot failed: \(error)")
+        }
+    }
+
+    /// Trim snapshots beyond the retention count, oldest-first.
+    static func pruneStoreSnapshots() {
+        let snaps = storeSnapshots()
+        guard snaps.count > storeSnapshotRetention else { return }
+        for stale in snaps.dropFirst(storeSnapshotRetention) {
+            try? FileManager.default.removeItem(at: stale)
+        }
+    }
+
+    /// Replace the live store on disk with the contents of `snapshot`.
+    /// Wipes the live store first (same as `removeStoreOnDisk`) so the
+    /// restore lands cleanly. Caller must ensure no `ModelContainer`
+    /// is open on the live store before invoking.
+    static func restoreStoreSnapshot(_ snapshot: URL) throws {
+        guard let storeURL = defaultStoreURL else { return }
+        let fm = FileManager.default
+        let baseDir = storeURL.deletingLastPathComponent()
+        let baseName = storeURL.lastPathComponent
+
+        try removeStoreOnDisk()
+
+        for fname in [baseName, baseName + "-shm", baseName + "-wal"] {
+            let src = snapshot.appendingPathComponent(fname)
+            if fm.fileExists(atPath: src.path) {
+                try fm.copyItem(at: src, to: baseDir.appendingPathComponent(fname))
+            }
+        }
+        let snapExternal = snapshot.appendingPathComponent("_EXTERNAL_DATA")
+        if fm.fileExists(atPath: snapExternal.path) {
+            try fm.copyItem(
+                at: snapExternal,
+                to: baseDir.appendingPathComponent("_EXTERNAL_DATA")
+            )
+        }
+    }
+
+    /// Delete the on-disk store (main file + `-shm` + `-wal`) plus the
+    /// `_EXTERNAL_DATA` directory SwiftData uses for
+    /// `@Attribute(.externalStorage)` blobs. Must only be called while no
+    /// `ModelContainer` is open on this store.
+    static func removeStoreOnDisk() throws {
+        guard let storeURL = defaultStoreURL else { return }
+        let fm = FileManager.default
+        let dir = storeURL.deletingLastPathComponent()
+        let baseName = storeURL.lastPathComponent
+        // SwiftData writes three companion files for a WAL-mode sqlite
+        // store; the `.store` file itself, plus `-shm` and `-wal`. Leaving
+        // `-wal` behind would let the new empty store resurrect old data.
+        for fname in [baseName, baseName + "-shm", baseName + "-wal"] {
+            let url = dir.appendingPathComponent(fname)
+            if fm.fileExists(atPath: url.path) {
+                try fm.removeItem(at: url)
+            }
+        }
+        let externalData = dir.appendingPathComponent("_EXTERNAL_DATA")
+        if fm.fileExists(atPath: externalData.path) {
+            try fm.removeItem(at: externalData)
+        }
     }
 }

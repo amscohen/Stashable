@@ -12,21 +12,22 @@
 			containerPortal = 894B3E9F2F7C9C0600E3289D /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = 894B3EA62F7C9C0600E3289D;
-			remoteInfo = Inventory;
+			remoteInfo = Stashable;
 		};
 		894B3EC12F7C9C0700E3289D /* PBXContainerItemProxy */ = {
 			isa = PBXContainerItemProxy;
 			containerPortal = 894B3E9F2F7C9C0600E3289D /* Project object */;
 			proxyType = 1;
 			remoteGlobalIDString = 894B3EA62F7C9C0600E3289D;
-			remoteInfo = Inventory;
+			remoteInfo = Stashable;
 		};
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		894B3EA72F7C9C0600E3289D /* Inventory.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Inventory.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		894B3EA72F7C9C0600E3289D /* Stashable.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Stashable.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		894B3EB62F7C9C0700E3289D /* InventoryTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = InventoryTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		894B3EC02F7C9C0700E3289D /* InventoryUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = InventoryUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		89F700DC2F81CC6000013C20 /* Info.plist */ = {isa = PBXFileReference; lastKnownFileType = text.plist.xml; path = Info.plist; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFileSystemSynchronizedRootGroup section */
@@ -79,13 +80,14 @@
 				894B3EB92F7C9C0700E3289D /* InventoryTests */,
 				894B3EC32F7C9C0700E3289D /* InventoryUITests */,
 				894B3EA82F7C9C0600E3289D /* Products */,
+				89F700DC2F81CC6000013C20 /* Info.plist */,
 			);
 			sourceTree = "<group>";
 		};
 		894B3EA82F7C9C0600E3289D /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				894B3EA72F7C9C0600E3289D /* Inventory.app */,
+				894B3EA72F7C9C0600E3289D /* Stashable.app */,
 				894B3EB62F7C9C0700E3289D /* InventoryTests.xctest */,
 				894B3EC02F7C9C0700E3289D /* InventoryUITests.xctest */,
 			);
@@ -95,9 +97,9 @@
 /* End PBXGroup section */
 
 /* Begin PBXNativeTarget section */
-		894B3EA62F7C9C0600E3289D /* Inventory */ = {
+		894B3EA62F7C9C0600E3289D /* Stashable */ = {
 			isa = PBXNativeTarget;
-			buildConfigurationList = 894B3ECA2F7C9C0700E3289D /* Build configuration list for PBXNativeTarget "Inventory" */;
+			buildConfigurationList = 894B3ECA2F7C9C0700E3289D /* Build configuration list for PBXNativeTarget "Stashable" */;
 			buildPhases = (
 				894B3EA32F7C9C0600E3289D /* Sources */,
 				894B3EA42F7C9C0600E3289D /* Frameworks */,
@@ -110,11 +112,11 @@
 			fileSystemSynchronizedGroups = (
 				894B3EA92F7C9C0600E3289D /* Inventory */,
 			);
-			name = Inventory;
+			name = Stashable;
 			packageProductDependencies = (
 			);
-			productName = Inventory;
-			productReference = 894B3EA72F7C9C0600E3289D /* Inventory.app */;
+			productName = Stashable;
+			productReference = 894B3EA72F7C9C0600E3289D /* Stashable.app */;
 			productType = "com.apple.product-type.application";
 		};
 		894B3EB52F7C9C0700E3289D /* InventoryTests */ = {
@@ -200,7 +202,7 @@
 			projectDirPath = "";
 			projectRoot = "";
 			targets = (
-				894B3EA62F7C9C0600E3289D /* Inventory */,
+				894B3EA62F7C9C0600E3289D /* Stashable */,
 				894B3EB52F7C9C0700E3289D /* InventoryTests */,
 				894B3EBF2F7C9C0700E3289D /* InventoryUITests */,
 			);
@@ -258,12 +260,12 @@
 /* Begin PBXTargetDependency section */
 		894B3EB82F7C9C0700E3289D /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = 894B3EA62F7C9C0600E3289D /* Inventory */;
+			target = 894B3EA62F7C9C0600E3289D /* Stashable */;
 			targetProxy = 894B3EB72F7C9C0700E3289D /* PBXContainerItemProxy */;
 		};
 		894B3EC22F7C9C0700E3289D /* PBXTargetDependency */ = {
 			isa = PBXTargetDependency;
-			target = 894B3EA62F7C9C0600E3289D /* Inventory */;
+			target = 894B3EA62F7C9C0600E3289D /* Stashable */;
 			targetProxy = 894B3EC12F7C9C0700E3289D /* PBXContainerItemProxy */;
 		};
 /* End PBXTargetDependency section */
@@ -400,6 +402,10 @@
 				DEVELOPMENT_TEAM = 5UKYLD2625;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Stashable;
+				INFOPLIST_KEY_NSCameraUsageDescription = "This app uses the camera to take photos of inventory items for identification and tracking purposes.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "This app can save photos of inventory items to your photo library.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "This app needs access to your photo library to select existing photos of inventory items.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -432,6 +438,10 @@
 				DEVELOPMENT_TEAM = 5UKYLD2625;
 				ENABLE_PREVIEWS = YES;
 				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = Stashable;
+				INFOPLIST_KEY_NSCameraUsageDescription = "This app uses the camera to take photos of inventory items for identification and tracking purposes.";
+				INFOPLIST_KEY_NSPhotoLibraryAddUsageDescription = "This app can save photos of inventory items to your photo library.";
+				INFOPLIST_KEY_NSPhotoLibraryUsageDescription = "This app needs access to your photo library to select existing photos of inventory items.";
 				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
 				INFOPLIST_KEY_UIApplicationSupportsIndirectInputEvents = YES;
 				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
@@ -472,7 +482,7 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Inventory.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Inventory";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Stashable.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Stashable";
 			};
 			name = Debug;
 		};
@@ -494,7 +504,7 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Inventory.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Inventory";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/Stashable.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/Stashable";
 			};
 			name = Release;
 		};
@@ -514,7 +524,7 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = Inventory;
+				TEST_TARGET_NAME = Stashable;
 			};
 			name = Debug;
 		};
@@ -534,7 +544,7 @@
 				SWIFT_UPCOMING_FEATURE_MEMBER_IMPORT_VISIBILITY = YES;
 				SWIFT_VERSION = 5.0;
 				TARGETED_DEVICE_FAMILY = "1,2";
-				TEST_TARGET_NAME = Inventory;
+				TEST_TARGET_NAME = Stashable;
 			};
 			name = Release;
 		};
@@ -550,7 +560,7 @@
 			defaultConfigurationIsVisible = 0;
 			defaultConfigurationName = Release;
 		};
-		894B3ECA2F7C9C0700E3289D /* Build configuration list for PBXNativeTarget "Inventory" */ = {
+		894B3ECA2F7C9C0700E3289D /* Build configuration list for PBXNativeTarget "Stashable" */ = {
 			isa = XCConfigurationList;
 			buildConfigurations = (
 				894B3ECB2F7C9C0700E3289D /* Debug */,
