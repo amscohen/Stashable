@@ -302,4 +302,31 @@ struct ItemInstanceTests {
         #expect(inst.isConsumed)
         #expect(inst.statusRaw == "consumed")
     }
+
+    @Test("New instance inherits parent item's defaultMeasurement when no measurement passed")
+    func inheritsDefaultMeasurement() {
+        let item = Item(name: "Beans")
+        item.defaultMeasurement = StashableMeasurement(value: 12, unitIdentifier: "oz")
+
+        let inst = ItemInstance(item: item)
+        #expect(inst.measurement == item.defaultMeasurement)
+    }
+
+    @Test("Caller-provided measurement wins over parent default")
+    func explicitMeasurementOverridesDefault() {
+        let item = Item(name: "Beans")
+        item.defaultMeasurement = StashableMeasurement(value: 12, unitIdentifier: "oz")
+        let perUnit = StashableMeasurement(value: 11.5, unitIdentifier: "oz")
+
+        let inst = ItemInstance(item: item, measurement: perUnit)
+        #expect(inst.measurement == perUnit)
+    }
+
+    @Test("Item with no default leaves new instance measurement nil")
+    func noDefaultLeavesNil() {
+        let item = Item(name: "Beans")
+        // defaultMeasurement intentionally not set.
+        let inst = ItemInstance(item: item)
+        #expect(inst.measurement == nil)
+    }
 }

@@ -363,11 +363,14 @@ struct InventoryListView: View {
             )
         }
         .sheet(item: $pendingScannedCode) { code in
-            RecoverFromScanSheet(scannedCode: code.value) { created in
-                if let item = created {
-                    NotificationCenter.default.post(
-                        name: .navigateToItem, object: item
-                    )
+            RecoverFromScanSheet(scannedCode: code.value) { result in
+                switch result {
+                case .item(let item):
+                    NotificationCenter.default.post(name: .navigateToItem, object: item)
+                case .instance(let instance):
+                    NotificationCenter.default.post(name: .navigateToInstance, object: instance)
+                case .bin, .cancelled:
+                    break
                 }
             }
         }
@@ -516,20 +519,32 @@ struct ScannedCode: Identifiable {
 /// it in.
 struct RecoverFromScanSheet: View {
     let scannedCode: String
-    /// Caller hook. The created `Item` (if any) is passed back so the
-    /// list view can navigate to it. nil means the user cancelled or
-    /// created a Bin instead.
-    let onDismiss: (Item?) -> Void
+    /// Caller hook. The result reports what (if anything) was created
+    /// so the list view can route navigation appropriately. `cancelled`
+    /// covers both the Cancel button and a swipe-down dismissal.
+    let onDismiss: (Result) -> Void
+
+    enum Result {
+        case item(Item)
+        case instance(ItemInstance)
+        case bin(Bin)
+        case cancelled
+    }
 
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
+    @Query(sort: \Item.name) private var existingItems: [Item]
     @FocusState private var nameFocused: Bool
 
     @State private var name: String = ""
     @State private var entityKind: EntityKind
+    /// Selected parent `Item` for the `.instance` path. nil until the
+    /// user picks one from the searchable list.
+    @State private var selectedItem: Item?
 
     enum EntityKind: String, CaseIterable, Identifiable {
         case item = "Item"
+        case instance = "Instance"
         case bin = "Bin"
         var id: String { rawValue }
     }
@@ -537,7 +552,7 @@ struct RecoverFromScanSheet: View {
     init(
         scannedCode: String,
         defaultKind: EntityKind? = nil,
-        onDismiss: @escaping (Item?) -> Void
+        onDismiss: @escaping (Result) -> Void
     ) {
         self.scannedCode = scannedCode
         self.onDismiss = onDismiss
@@ -558,6 +573,28 @@ struct RecoverFromScanSheet: View {
         name.trimmingCharacters(in: .whitespacesAndNewlines)
     }
 
+    private var canCreate: Bool {
+        switch entityKind {
+        case .item, .bin: return !trimmedName.isEmpty
+        case .instance: return selectedItem != nil
+        }
+    }
+
+    private var confirmTitle: String {
+        // "Continue" reads better when the next step is opening a
+        // detail screen rather than saving and closing.
+        entityKind == .instance ? "Continue" : "Create"
+    }
+
+    private var footerText: String {
+        switch entityKind {
+        case .item, .bin:
+            return "This code isn't in your inventory yet. If you have the printed label in hand, type the name below and tap Create — the code will be saved as the new \(entityKind.rawValue.lowercased())'s QR identity, so future scans of the same label will resolve correctly."
+        case .instance:
+            return "This code isn't in your inventory yet. Pick the item this label belongs to — a new unit will be created with this code as its per-unit QR, then opened so you can fill in storage / price / notes."
+        }
+    }
+
     var body: some View {
         NavigationStack {
             Form {
@@ -573,7 +610,7 @@ struct RecoverFromScanSheet: View {
                 } header: {
                     Text("Scanned Code")
                 } footer: {
-                    Text("This code isn't in your inventory yet. If you have the printed label in hand, type the name below and tap Create — the code will be saved as the new \(entityKind.rawValue.lowercased())'s QR identity, so future scans of the same label will resolve correctly.")
+                    Text(footerText)
                 }
 
                 Section {
@@ -585,16 +622,47 @@ struct RecoverFromScanSheet: View {
                     .pickerStyle(.segmented)
                 }
 
-                Section("Name") {
-                    TextField(
-                        entityKind == .item
-                            ? "e.g. Coffee Beans"
-                            : "e.g. Pantry Shelf",
-                        text: $name
-                    )
-                    .focused($nameFocused)
-                    .submitLabel(.done)
-                    .onSubmit(create)
+                if entityKind == .instance {
+                    if existingItems.isEmpty {
+                        Section {
+                            Text("No items to attach an instance to. Switch to Item above and create one first, then come back to add labeled units.")
+                                .font(.callout)
+                                .foregroundStyle(.secondary)
+                        }
+                    } else {
+                        Section("Item") {
+                            NavigationLink {
+                                ScanInstanceItemPicker(
+                                    items: existingItems,
+                                    selection: $selectedItem
+                                )
+                            } label: {
+                                HStack {
+                                    Text("Item this is a unit of")
+                                    Spacer()
+                                    if let item = selectedItem {
+                                        Text(item.name)
+                                            .foregroundStyle(.secondary)
+                                    } else {
+                                        Text("Choose…")
+                                            .foregroundStyle(.blue)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                } else {
+                    Section("Name") {
+                        TextField(
+                            entityKind == .item
+                                ? "e.g. Coffee Beans"
+                                : "e.g. Pantry Shelf",
+                            text: $name
+                        )
+                        .focused($nameFocused)
+                        .submitLabel(.done)
+                        .onSubmit(create)
+                    }
                 }
             }
             .navigationTitle("Add From Scan")
@@ -602,33 +670,89 @@ struct RecoverFromScanSheet: View {
             .toolbar {
                 ToolbarItem(placement: .cancellationAction) {
                     Button("Cancel") {
-                        onDismiss(nil)
+                        onDismiss(.cancelled)
                         dismiss()
                     }
                 }
                 ToolbarItem(placement: .confirmationAction) {
-                    Button("Create", action: create)
-                        .disabled(trimmedName.isEmpty)
+                    Button(confirmTitle, action: create)
+                        .disabled(!canCreate)
                 }
             }
-            .onAppear { nameFocused = true }
+            .onAppear {
+                // Don't grab focus on the instance path — there's no
+                // text field to fill, and the keyboard would be noise.
+                if entityKind != .instance { nameFocused = true }
+            }
         }
     }
 
     private func create() {
-        guard !trimmedName.isEmpty else { return }
         switch entityKind {
         case .item:
+            guard !trimmedName.isEmpty else { return }
             let item = Item(name: trimmedName, qrCode: scannedCode)
             modelContext.insert(item)
             try? modelContext.save()
-            onDismiss(item)
+            onDismiss(.item(item))
         case .bin:
+            guard !trimmedName.isEmpty else { return }
             let bin = Bin(name: trimmedName, identifier: scannedCode)
             modelContext.insert(bin)
             try? modelContext.save()
-            onDismiss(nil)
+            onDismiss(.bin(bin))
+        case .instance:
+            guard let parentItem = selectedItem else { return }
+            // Create one unallocated unit; the detail view that opens
+            // next is where the user assigns storage / price / notes.
+            let added = InventoryMutations.add(
+                count: 1,
+                of: parentItem,
+                to: nil,
+                in: modelContext
+            )
+            guard let instance = added.first else { return }
+            instance.qrCode = scannedCode
+            try? modelContext.save()
+            onDismiss(.instance(instance))
         }
         dismiss()
+    }
+}
+
+/// Searchable item picker pushed from `RecoverFromScanSheet` when the
+/// user wants to attach the scanned code as a new unit of an existing
+/// item. Tapping a row writes the binding and pops back.
+private struct ScanInstanceItemPicker: View {
+    let items: [Item]
+    @Binding var selection: Item?
+    @Environment(\.dismiss) private var dismiss
+    @State private var searchText = ""
+
+    private var filtered: [Item] {
+        guard !searchText.isEmpty else { return items }
+        return items.filter { $0.name.localizedCaseInsensitiveContains(searchText) }
+    }
+
+    var body: some View {
+        List(filtered) { item in
+            Button {
+                selection = item
+                dismiss()
+            } label: {
+                HStack {
+                    Text(item.name)
+                        .foregroundStyle(.primary)
+                    Spacer()
+                    if selection?.persistentModelID == item.persistentModelID {
+                        Image(systemName: "checkmark")
+                            .foregroundStyle(.blue)
+                    }
+                }
+            }
+        }
+        .searchable(text: $searchText)
+        .navigationTitle("Choose Item")
+        .navigationBarTitleDisplayMode(.inline)
     }
 }

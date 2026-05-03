@@ -160,11 +160,18 @@ struct BinListView: View {
         .sheet(item: $pendingScannedCode) { code in
             // Default to creating a Bin when this sheet is reached from
             // the Storage tab — most scans here will be storage labels.
-            // The user can still flip to Item via the picker.
-            RecoverFromScanSheet(scannedCode: code.value, defaultKind: .bin) { _ in
-                // No item-side navigation from this tab; whatever the
-                // user creates will appear in this list (or in the
-                // Items tab if they chose Item).
+            // The user can still flip to Item or Instance via the picker.
+            RecoverFromScanSheet(scannedCode: code.value, defaultKind: .bin) { result in
+                switch result {
+                case .item(let item):
+                    NotificationCenter.default.post(name: .navigateToItem, object: item)
+                case .instance(let instance):
+                    NotificationCenter.default.post(name: .navigateToInstance, object: instance)
+                case .bin, .cancelled:
+                    // Bins live in this tab — no navigation needed; the
+                    // new row will surface via @Query refresh.
+                    break
+                }
             }
         }
         .sheet(isPresented: $showingBarcodePrint) {

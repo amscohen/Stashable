@@ -32,6 +32,7 @@ struct ItemInstanceDetailView: View {
     @State private var measurementValueText: String = ""
     @State private var measurementUnitID: String = ""
     @State private var showingDeleteConfirm = false
+    @State private var showingConsumeConfirm = false
     @State private var showingBinPicker = false
     @State private var showingPrint = false
     @State private var showingQRUpdateScanner = false
@@ -56,7 +57,7 @@ struct ItemInstanceDetailView: View {
             Section {
                 if instance.isActive {
                     Button {
-                        consume()
+                        showingConsumeConfirm = true
                     } label: {
                         Label("Consume", systemImage: "minus.circle.fill")
                             .frame(maxWidth: .infinity)
@@ -279,6 +280,12 @@ struct ItemInstanceDetailView: View {
             Button("Cancel", role: .cancel) {}
         } message: {
             Text("This removes a single physical unit. Other units of the same item are not affected.")
+        }
+        .alert("Consume this unit?", isPresented: $showingConsumeConfirm) {
+            Button("Consume", role: .destructive) { consume() }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Marks this unit as used. The row stays in history; tap Restore from there to undo.")
         }
     }
 

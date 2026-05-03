@@ -97,7 +97,17 @@ final class ItemInstance {
         self.bin = bin
         self.qrCode = qrCode
         self.price = price
-        self.measurement = measurement
+        // Auto-seed from the parent item's default when the caller
+        // didn't pass one. Mirrors the expirationDate seeding below:
+        // captured at creation, leaving the user free to edit per-unit
+        // later without affecting the parent's default. Stored (not a
+        // computed fallback) so the value persists even if the parent
+        // default is later cleared.
+        if let measurement {
+            self.measurement = measurement
+        } else {
+            self.measurement = item?.defaultMeasurement
+        }
         self.notes = notes
         self.dateAdded = dateAdded
         self.timestamp = Date()

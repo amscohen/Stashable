@@ -100,6 +100,17 @@ struct ExpiringSoonView: View {
     /// labels so "5 days" doesn't drift between header and row text.
     @State private var now: Date = Date()
 
+    /// Set by the swipe action; non-nil presents the confirm alert.
+    /// Cleared on either user choice via the binding adapter below.
+    @State private var pendingConsume: ItemInstance?
+
+    private var consumeAlertBinding: Binding<Bool> {
+        Binding(
+            get: { pendingConsume != nil },
+            set: { if !$0 { pendingConsume = nil } }
+        )
+    }
+
     private var buckets: ExpirationBuckets {
         ExpirationBuckets.from(allInstances, now: now)
     }
@@ -124,6 +135,18 @@ struct ExpiringSoonView: View {
         .navigationTitle("Expiring")
         .navigationBarTitleDisplayMode(.inline)
         .onAppear { now = Date() }
+        .alert(
+            "Consume this unit?",
+            isPresented: consumeAlertBinding,
+            presenting: pendingConsume
+        ) { instance in
+            Button("Consume", role: .destructive) {
+                consume(instance)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: { instance in
+            Text("\(instance.item?.name ?? "Detached unit") will be marked used. The row stays in history; tap Restore from there to undo.")
+        }
     }
 
     @ViewBuilder
@@ -136,9 +159,11 @@ struct ExpiringSoonView: View {
                     } label: {
                         ExpiringRow(instance: inst, now: now)
                     }
-                    .swipeActions(edge: .trailing, allowsFullSwipe: true) {
+                    // Disabled full-swipe so an accidental long swipe
+                    // can't bypass the confirmation alert.
+                    .swipeActions(edge: .trailing, allowsFullSwipe: false) {
                         Button(role: .destructive) {
-                            consume(inst)
+                            pendingConsume = inst
                         } label: {
                             Label("Consume", systemImage: "minus.circle.fill")
                         }
@@ -156,10 +181,10 @@ struct ExpiringSoonView: View {
         }
     }
 
-    /// Swipe-to-consume on a row. V5 soft-delete via
-    /// `InventoryMutations.consume` — flips status, decrements legacy
-    /// counts, leaves the row in the store for analytics. Haptic so
-    /// the user gets feedback without a confirmation dialog.
+    /// V5 soft-delete via `InventoryMutations.consume` — flips status,
+    /// decrements legacy counts, leaves the row in the store for
+    /// analytics. Haptic on success; the destructive intent was already
+    /// confirmed via the alert so no second prompt here.
     private func consume(_ instance: ItemInstance) {
         InventoryMutations.consume(instance, in: modelContext)
         try? modelContext.save()
