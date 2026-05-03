@@ -114,6 +114,63 @@ struct ItemTests {
         #expect(item.photos[0] == photoData1)
         #expect(item.photos[1] == photoData2)
     }
+
+    @Test("Item.currentBin defaults to nil")
+    func currentBinDefaultsToNil() {
+        let item = Item(name: "Beans")
+        #expect(item.currentBin == nil)
+    }
+
+    @Test("add() with nil bin and nil currentBin → instances unallocated")
+    func addUnallocatedWhenNoCurrentBin() throws {
+        let container = try TestUtilities.makeContainer()
+        let context = container.mainContext
+
+        let item = Item(name: "Beans")
+        context.insert(item)
+        let added = InventoryMutations.add(count: 2, of: item, to: nil, in: context)
+
+        #expect(added.count == 2)
+        #expect(added.allSatisfy { $0.bin == nil })
+        #expect(item.unallocatedQuantity == 2)
+    }
+
+    @Test("add() with nil bin uses item.currentBin when set")
+    func addInheritsCurrentBin() throws {
+        let container = try TestUtilities.makeContainer()
+        let context = container.mainContext
+
+        let item = Item(name: "Beans")
+        let pantry = Bin(name: "Pantry")
+        context.insert(item)
+        context.insert(pantry)
+        item.currentBin = pantry
+
+        let added = InventoryMutations.add(count: 3, of: item, to: nil, in: context)
+
+        #expect(added.count == 3)
+        #expect(added.allSatisfy { $0.bin === pantry })
+        // Legacy mirror should land on the pantry storage, not unallocated.
+        #expect(item.unallocatedQuantity == 0)
+    }
+
+    @Test("Explicit bin parameter wins over item.currentBin")
+    func addExplicitBinOverridesCurrentBin() throws {
+        let container = try TestUtilities.makeContainer()
+        let context = container.mainContext
+
+        let item = Item(name: "Beans")
+        let pantry = Bin(name: "Pantry")
+        let fridge = Bin(name: "Fridge")
+        context.insert(item)
+        context.insert(pantry)
+        context.insert(fridge)
+        item.currentBin = pantry
+
+        let added = InventoryMutations.add(count: 1, of: item, to: fridge, in: context)
+
+        #expect(added.first?.bin === fridge)
+    }
 }
 
 @Suite("ItemBinStorage Model Tests")

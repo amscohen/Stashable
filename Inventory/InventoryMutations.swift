@@ -38,16 +38,24 @@ enum InventoryMutations {
                     dateAdded: Date = Date()) -> [ItemInstance] {
         guard count > 0 else { return [] }
 
+        // Default to the item's currentBin when the caller didn't pass
+        // one — UI flows that don't pick a bin (Quick Add, scan-recover
+        // instance flow) get the SKU's default storage. Pass
+        // `to: nil` *and* leave `currentBin` nil to land unallocated.
+        // The legacy mirror below uses the resolved bin so dual-write
+        // bookkeeping stays consistent.
+        let resolvedBin = bin ?? item.currentBin
+
         var newInstances: [ItemInstance] = []
         for _ in 0..<count {
-            let inst = ItemInstance(item: item, bin: bin, dateAdded: dateAdded)
+            let inst = ItemInstance(item: item, bin: resolvedBin, dateAdded: dateAdded)
             context.insert(inst)
             newInstances.append(inst)
         }
 
         // Mirror into legacy structures.
-        if let bin {
-            let storage = ensureStorage(item: item, bin: bin, in: context)
+        if let resolvedBin {
+            let storage = ensureStorage(item: item, bin: resolvedBin, in: context)
             storage.quantityInBin += count
         } else {
             item.unallocatedQuantity += count

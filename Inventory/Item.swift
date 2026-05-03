@@ -99,6 +99,13 @@ class Item {
     /// at 0, so no clamp on the setter.
     var shelfLifeYears: Int = 1
 
+    /// Default storage container for new units of this SKU. When the
+    /// user adds an instance without specifying a bin, it lands here.
+    /// Nullify on bin deletion so a removed bin doesn't leave items
+    /// pointing at a dead reference. UI is a picker in `ItemDetailView`.
+    @Relationship(deleteRule: .nullify)
+    var currentBin: Bin?
+
     /// Creates an Item with shared metadata only. Quantity is *not* set
     /// here — under V4's dual-write, every unit must be a real
     /// `ItemInstance`, so populate quantity via

@@ -23,7 +23,12 @@ struct ItemDetailView: View {
     @State private var barcode: String
     @State private var qrCode: String
     @State private var price: String
-    @State private var weight: String
+    /// SKU-level default measurement, edited via `MeasurementEditor`.
+    /// Replaces the legacy free-form `weight: String` field — writes
+    /// flow into `item.defaultMeasurement: StashableMeasurement?`.
+    /// Empty unit ID + empty value means "no default."
+    @State private var defaultMeasurementValueText: String
+    @State private var defaultMeasurementUnitID: String
     @State private var shelfLifeYears: Int
     @State private var notes: String
     @State private var dateAdded: Date
@@ -38,6 +43,12 @@ struct ItemDetailView: View {
     @State private var newBinName: String = ""
     @State private var showingBinPicker = false
     @State private var showingNewBinSheet = false
+
+    /// SKU's default storage container. New units of this item land here
+    /// when the caller doesn't specify a bin (Quick Add, scan-recover
+    /// instance flow). Edited via the Current Storage row in the form.
+    @State private var currentBin: Bin?
+    @State private var showingCurrentBinPicker = false
     
     // Smart analysis states
     @State private var showingSmartAnalysis = false
@@ -121,7 +132,24 @@ struct ItemDetailView: View {
         self._barcode = State(initialValue: itemToEdit.barcode ?? "")
         self._qrCode  = State(initialValue: itemToEdit.qrCode  ?? "")
         self._price   = State(initialValue: itemToEdit.price.map { String(format: "%.2f", $0) } ?? "")
-        self._weight  = State(initialValue: itemToEdit.weight ?? "")
+        // Hydrate the default-measurement editor from the item's
+        // structured `defaultMeasurement`. Falls back to parsing the
+        // legacy `weight: String?` so V4-era items that never had
+        // their default lifted (UI used to write only to `weight`)
+        // still come up with sensible defaults the first time the
+        // user opens the form.
+        if let m = itemToEdit.defaultMeasurement {
+            self._defaultMeasurementValueText = State(initialValue: String(m.value))
+            self._defaultMeasurementUnitID = State(initialValue: m.unitIdentifier)
+        } else if let raw = itemToEdit.weight,
+                  !raw.isEmpty,
+                  let parsed = MeasurementParser.parse(raw) {
+            self._defaultMeasurementValueText = State(initialValue: String(parsed.value))
+            self._defaultMeasurementUnitID = State(initialValue: parsed.unitIdentifier)
+        } else {
+            self._defaultMeasurementValueText = State(initialValue: "")
+            self._defaultMeasurementUnitID = State(initialValue: "")
+        }
         self._shelfLifeYears = State(initialValue: itemToEdit.shelfLifeYears)
         self._originalShelfLifeYears = State(initialValue: itemToEdit.shelfLifeYears)
         self._notes   = State(initialValue: itemToEdit.notes)
@@ -130,6 +158,7 @@ struct ItemDetailView: View {
         self._thumbnailIndex = State(initialValue: itemToEdit.thumbnailIndex)
         self._lastLocationPhoto = State(initialValue: itemToEdit.lastLocationPhoto)
         self._selectedTags = State(initialValue: itemToEdit.tags)
+        self._currentBin = State(initialValue: itemToEdit.currentBin)
     }
 
     // Extracted to keep `body`'s type-check tractable. Phase 4 of the
@@ -201,11 +230,21 @@ struct ItemDetailView: View {
             }
         }
 
-        if let w = item.weight, !w.isEmpty {
+        if let m = item.defaultMeasurement {
             HStack {
-                Text("Weight")
+                Text("Default Measurement")
                 Spacer()
-                Text(w).foregroundColor(.secondary)
+                Text(formatMeasurement(m))
+                    .foregroundColor(.secondary)
+            }
+        }
+
+        if let bin = item.currentBin {
+            HStack {
+                Text("Current Storage")
+                Spacer()
+                Text(bin.name)
+                    .foregroundColor(.secondary)
             }
         }
 
@@ -230,6 +269,17 @@ struct ItemDetailView: View {
                  format: Date.FormatStyle(date: .abbreviated, time: .omitted))
                 .foregroundColor(.secondary)
         }
+    }
+
+    /// Render a `StashableMeasurement` as "12 oz" using the unit
+    /// registry's abbreviation. Falls back to the bare identifier
+    /// when the unit isn't registered (custom unit deleted, legacy
+    /// data, etc.).
+    private func formatMeasurement(_ m: StashableMeasurement) -> String {
+        let valueStr = m.value.formatted()
+        let unitStr = UnitRegistry.resolve(m.unitIdentifier, in: modelContext)?.abbreviation
+            ?? m.unitIdentifier
+        return "\(valueStr) \(unitStr)"
     }
 
     @ViewBuilder
@@ -538,12 +588,29 @@ struct ItemDetailView: View {
                 .frame(maxWidth: 120)
         }
 
+        MeasurementEditor(
+            valueText: $defaultMeasurementValueText,
+            unitIdentifier: $defaultMeasurementUnitID,
+            onCommit: {} // Save is on the navbar Save button — no need
+                         // to commit on every keystroke. The current
+                         // text/unit values are read in `attemptSave`.
+        )
+
         HStack {
-            Text("Weight")
+            Text("Current Storage")
             Spacer()
-            TextField("e.g. 500g", text: $weight)
-                .multilineTextAlignment(.trailing)
-                .frame(maxWidth: 120)
+            Button {
+                showingCurrentBinPicker = true
+            } label: {
+                HStack(spacing: 4) {
+                    Text(currentBin?.name ?? "None")
+                        .foregroundColor(currentBin == nil ? .secondary : .blue)
+                    Image(systemName: "chevron.right")
+                        .foregroundStyle(.tertiary)
+                        .imageScale(.small)
+                }
+            }
+            .buttonStyle(.plain)
         }
 
         Stepper(
@@ -621,12 +688,19 @@ struct ItemDetailView: View {
                                 barcode = item.barcode ?? ""
                                 qrCode = item.qrCode ?? ""
                                 price = item.price.map { String(format: "%.2f", $0) } ?? ""
-                                weight = item.weight ?? ""
+                                if let m = item.defaultMeasurement {
+                                    defaultMeasurementValueText = String(m.value)
+                                    defaultMeasurementUnitID = m.unitIdentifier
+                                } else {
+                                    defaultMeasurementValueText = ""
+                                    defaultMeasurementUnitID = ""
+                                }
                                 shelfLifeYears = item.shelfLifeYears
                                 notes = item.notes
                                 photos = item.photos
                                 thumbnailIndex = item.thumbnailIndex
                                 lastLocationPhoto = item.lastLocationPhoto
+                                currentBin = item.currentBin
                                 isEditing = false
                             }
                         }
@@ -687,6 +761,9 @@ struct ItemDetailView: View {
         }
         .sheet(isPresented: $showingBinPicker) {
             BinPickerView(selectedBin: $selectedBin, isPresented: $showingBinPicker)
+        }
+        .sheet(isPresented: $showingCurrentBinPicker) {
+            BinPickerView(selectedBin: $currentBin, isPresented: $showingCurrentBinPicker)
         }
         .sheet(isPresented: $showingNewBinSheet) {
             NewBinView(
@@ -825,13 +902,22 @@ struct ItemDetailView: View {
         }
 
         let priceStr = price.trimmingCharacters(in: .whitespaces)
+        // Duplicate-detection still expects a free-form weight string.
+        // Format the structured measurement back to a "12 oz" form
+        // for fuzzy matching against other items' weight strings.
+        let weightForDupCheck: String? = {
+            let valueStr = defaultMeasurementValueText.trimmingCharacters(in: .whitespaces)
+            let unitStr = defaultMeasurementUnitID.trimmingCharacters(in: .whitespaces)
+            guard !valueStr.isEmpty, !unitStr.isEmpty else { return nil }
+            return "\(valueStr) \(unitStr)"
+        }()
         let candidate = DuplicateCandidate(
             name: name,
             barcode: barcode.isEmpty ? nil : barcode,
             qrCode: qrCode.isEmpty ? nil : qrCode,
             notes: notes,
             price: priceStr.isEmpty ? nil : Double(priceStr.replacingOccurrences(of: ",", with: ".")),
-            weight: weight.trimmingCharacters(in: .whitespaces).isEmpty ? nil : weight,
+            weight: weightForDupCheck,
             tagIDs: Set(selectedTags.map { $0.persistentModelID })
         )
 
@@ -951,14 +1037,29 @@ struct ItemDetailView: View {
 
         let priceStr = price.trimmingCharacters(in: .whitespaces)
         item.price = priceStr.isEmpty ? nil : Double(priceStr.replacingOccurrences(of: ",", with: "."))
-        let weightStr = weight.trimmingCharacters(in: .whitespaces)
-        item.weight = weightStr.isEmpty ? nil : weightStr
+        // Build StashableMeasurement from the editor state. Either
+        // half empty → nil out the default (user cleared it). Both
+        // populated → write the structured value. The legacy
+        // `item.weight` is not touched on new edits — it will be
+        // dropped in the V6 migration.
+        let measurementValue = Double(
+            defaultMeasurementValueText
+                .trimmingCharacters(in: .whitespaces)
+                .replacingOccurrences(of: ",", with: ".")
+        )
+        let measurementUnit = defaultMeasurementUnitID.trimmingCharacters(in: .whitespaces)
+        if let v = measurementValue, !measurementUnit.isEmpty {
+            item.defaultMeasurement = StashableMeasurement(value: v, unitIdentifier: measurementUnit)
+        } else {
+            item.defaultMeasurement = nil
+        }
         item.shelfLifeYears = shelfLifeYears
 
         item.photos = photos
         item.thumbnailIndex = min(thumbnailIndex, max(0, photos.count - 1))
         item.lastLocationPhoto = lastLocationPhoto
         item.tags = selectedTags
+        item.currentBin = currentBin
 
         // Insert before any quantity mutations so InventoryMutations can
         // attach new ItemInstance rows to a model-context-backed item.

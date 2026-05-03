@@ -400,7 +400,10 @@ private struct BinLocationRow: View {
     }
 }
 
-private struct MeasurementEditor: View {
+/// Reusable value+unit editor for SKU and per-unit measurements.
+/// Used by both `ItemInstanceDetailView` (per-unit) and `ItemDetailView`
+/// (SKU default).
+struct MeasurementEditor: View {
     @Environment(\.modelContext) private var modelContext
     @Binding var valueText: String
     @Binding var unitIdentifier: String
