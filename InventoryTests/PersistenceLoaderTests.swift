@@ -223,4 +223,66 @@ struct PersistenceLoaderTests {
 
         #expect(!FileManager.default.fileExists(atPath: storeURL.path))
     }
+
+    // MARK: - Debounced auto-backup
+
+    @Test("Save fires debounced backup; burst of saves coalesces to one")
+    func debouncedBackupCoalesces() async throws {
+        let base = try setup()
+        defer { teardown(base) }
+
+        // Shrink the debounce so the test runs in real time. Restore
+        // on exit so other tests aren't affected.
+        let originalDebounce = PersistenceLoader.autoBackupDebounceSeconds
+        PersistenceLoader.autoBackupDebounceSeconds = 0.2
+        defer { PersistenceLoader.autoBackupDebounceSeconds = originalDebounce }
+
+        let container = try makeLiveContainer()
+        // Start the observer fresh — clear any state from prior tests.
+        PersistenceLoader.pendingBackupTask?.cancel()
+        PersistenceLoader.pendingBackupTask = nil
+        PersistenceLoader.startAutoBackupObserver(for: container)
+
+        let context = container.mainContext
+        // Three rapid saves in <debounce window — expect exactly one
+        // backup file.
+        for i in 0..<3 {
+            context.insert(Item(name: "Burst \(i)"))
+            try context.save()
+        }
+
+        // Wait for the debounce + a buffer for the detached task.
+        try await Task.sleep(nanoseconds: 600_000_000)
+
+        let backups = PersistenceLoader.autoBackupFiles()
+        #expect(backups.count == 1, "Expected 1 backup, got \(backups.count)")
+    }
+
+    @Test("Saves separated by more than the debounce window each get a backup")
+    func saveAfterDebounceWindowGetsItsOwnBackup() async throws {
+        let base = try setup()
+        defer { teardown(base) }
+
+        let originalDebounce = PersistenceLoader.autoBackupDebounceSeconds
+        PersistenceLoader.autoBackupDebounceSeconds = 0.15
+        defer { PersistenceLoader.autoBackupDebounceSeconds = originalDebounce }
+
+        let container = try makeLiveContainer()
+        PersistenceLoader.pendingBackupTask?.cancel()
+        PersistenceLoader.pendingBackupTask = nil
+        PersistenceLoader.startAutoBackupObserver(for: container)
+
+        let context = container.mainContext
+
+        context.insert(Item(name: "First"))
+        try context.save()
+        try await Task.sleep(nanoseconds: 400_000_000) // wait past debounce
+
+        context.insert(Item(name: "Second"))
+        try context.save()
+        try await Task.sleep(nanoseconds: 400_000_000)
+
+        let backups = PersistenceLoader.autoBackupFiles()
+        #expect(backups.count == 2, "Expected 2 backups, got \(backups.count)")
+    }
 }

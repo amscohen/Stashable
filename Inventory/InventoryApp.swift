@@ -7,6 +7,7 @@
 
 import SwiftUI
 import SwiftData
+import CoreData  // for NSManagedObjectContextDidSave (SwiftData wraps Core Data)
 
 @main
 struct StashableApp: App {
@@ -85,6 +86,11 @@ struct PersistenceRoot: View {
             Task.detached(priority: .utility) {
                 await PersistenceLoader.writeAutoBackupQuietly(from: container)
             }
+            // Install the debounced save observer so subsequent
+            // mutations also produce backups. Without this, a session
+            // that does a lot of editing has nothing newer than the
+            // launch snapshot to fall back on if the store goes bad.
+            PersistenceLoader.startAutoBackupObserver(for: container)
         } catch {
             // Intentionally do NOT fall back to in-memory. See the class
             // comment above for why.
@@ -174,10 +180,32 @@ enum PersistenceLoader {
         return dir
     }
 
-    /// Cap on how many launch backups to retain. Older ones are pruned
-    /// after each successful write. Five gives a few rollback points
-    /// without using meaningful disk for typical inventory sizes.
-    static let autoBackupRetention = 5
+    /// Cap on how many backups to retain. Older ones are pruned after
+    /// each successful write. Bumped from 5→15 when auto-backup moved
+    /// from "once per launch" to "debounced after every save" — the
+    /// extra rollback points cover sessions where the user makes
+    /// many changes without quitting.
+    static let autoBackupRetention = 15
+
+    /// Quiet period after a save before the debounced auto-backup
+    /// fires. Coalesces a burst of mutations (typing in a text field,
+    /// quickly consuming several units) into a single snapshot.
+    /// 30 seconds: short enough that a crash loses minimal data,
+    /// long enough that interactive editing doesn't thrash the disk.
+    /// Variable rather than let so tests can shorten it; production
+    /// never reassigns.
+    nonisolated(unsafe) static var autoBackupDebounceSeconds: TimeInterval = 30
+
+    /// Pending debounced backup task. Set when a save fires and a
+    /// backup is scheduled but hasn't run yet. Replaced on each new
+    /// save so the timer effectively resets — backup fires
+    /// `debounceSeconds` after the *last* save in a burst.
+    nonisolated(unsafe) static var pendingBackupTask: Task<Void, Never>?
+
+    /// Observer token returned from NotificationCenter when the
+    /// auto-backup observer is installed. Held so a future call to
+    /// stop the observer can remove it.
+    nonisolated(unsafe) static var autoBackupObserverToken: NSObjectProtocol?
 
     /// All existing auto-backup files, newest first.
     static func autoBackupFiles() -> [URL] {
@@ -215,11 +243,58 @@ enum PersistenceLoader {
         let backup = try InventoryBackupService.export(from: container.mainContext)
         let data = try InventoryBackupService.encode(backup)
         let formatter = DateFormatter()
-        formatter.dateFormat = "yyyyMMdd-HHmmss"
+        // Millisecond precision so two backups taken inside the same
+        // second don't collide on filename and overwrite each other.
+        formatter.dateFormat = "yyyyMMdd-HHmmss-SSS"
         let filename = "auto-\(formatter.string(from: Date())).json"
         let url = dir.appendingPathComponent(filename)
         try data.write(to: url, options: .atomic)
         pruneAutoBackups()
+    }
+
+    /// Install a save observer that schedules debounced auto-backups
+    /// for `container`. Idempotent — if an observer is already
+    /// installed, replaces it. Call once at container init time
+    /// (PersistenceRoot.load) right after the launch backup runs.
+    ///
+    /// Why NotificationCenter and not instrumenting each save call site:
+    /// SwiftData wraps Core Data, and `ModelContext.save()` posts
+    /// `NSManagedObjectContextDidSave`. Observing the notification
+    /// catches every save automatically — direct mutation paths in
+    /// `InventoryMutations`, view-driven saves, future code that
+    /// hasn't been written yet — without requiring callers to
+    /// remember a special "save and backup" helper.
+    @MainActor
+    static func startAutoBackupObserver(for container: ModelContainer) {
+        if let prior = autoBackupObserverToken {
+            NotificationCenter.default.removeObserver(prior)
+        }
+        autoBackupObserverToken = NotificationCenter.default.addObserver(
+            forName: .NSManagedObjectContextDidSave,
+            object: nil,
+            queue: nil
+        ) { _ in
+            scheduleDebouncedBackup(for: container)
+        }
+    }
+
+    /// Cancel any pending backup and schedule a fresh one
+    /// `autoBackupDebounceSeconds` from now. The cancel-and-replace
+    /// is what makes this a debounce (vs throttle) — a continuous
+    /// stream of saves keeps pushing the backup into the future
+    /// until the user stops, then a single snapshot fires.
+    static func scheduleDebouncedBackup(for container: ModelContainer) {
+        pendingBackupTask?.cancel()
+        let delayNs = UInt64(autoBackupDebounceSeconds * 1_000_000_000)
+        pendingBackupTask = Task.detached(priority: .utility) {
+            do {
+                try await Task.sleep(nanoseconds: delayNs)
+            } catch {
+                // Cancelled — a newer save replaced us. Bail.
+                return
+            }
+            await writeAutoBackupQuietly(from: container)
+        }
     }
 
     /// Delete auto-backups older than the retention count.
