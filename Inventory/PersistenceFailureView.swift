@@ -56,6 +56,31 @@ struct PersistenceFailureView: View {
                     }
 
                     VStack(spacing: 12) {
+                        // V5→V6 migration recovery: if the pre-v6 JSON
+                        // is on disk, the V6 import or open after wipe
+                        // is what failed. Offering this file is almost
+                        // certainly what the user wants — it's the most
+                        // recent snapshot and it covers the exact data
+                        // that got destroyed.
+                        if let preV6 = PersistenceLoader.preV6MigrationJSONURL,
+                           FileManager.default.fileExists(atPath: preV6.path) {
+                            Button {
+                                performImport(from: preV6)
+                            } label: {
+                                VStack(alignment: .leading, spacing: 2) {
+                                    Label("Restore Pre-Migration Snapshot",
+                                          systemImage: "arrow.uturn.backward.circle")
+                                    Text("Captured just before the V6 schema upgrade — your most recent data.")
+                                        .font(.caption)
+                                        .foregroundStyle(.secondary)
+                                }
+                                .frame(maxWidth: .infinity, alignment: .leading)
+                            }
+                            .buttonStyle(.borderedProminent)
+                            .tint(.orange)
+                            .disabled(isWorking)
+                        }
+
                         if let latestSnapshot = PersistenceLoader.storeSnapshots().first {
                             Button {
                                 performSnapshotRestore(latestSnapshot)

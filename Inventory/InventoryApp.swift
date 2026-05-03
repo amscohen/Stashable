@@ -323,6 +323,103 @@ enum PersistenceLoader {
         }
     }
 
+    // MARK: - V5 → V6 migration
+
+    /// Marker file that signals "this store is V6-shape." Absence +
+    /// store-on-disk presence means we need to run the V5→V6 migration.
+    /// Lives next to the SwiftData store.
+    static var v6MigrationMarkerURL: URL? {
+        baseDirectory?.appendingPathComponent("schema-v6.marker")
+    }
+
+    /// Where the JSON snapshot taken during V5→V6 migration lives.
+    /// Survives a failed import so `PersistenceFailureView` can offer
+    /// it for re-import.
+    static var preV6MigrationJSONURL: URL? {
+        baseDirectory?.appendingPathComponent("pre-v6-migration.json")
+    }
+
+    /// Run the V5→V6 schema migration if needed. Idempotent based on
+    /// the v6 marker file. Caller is `makeContainer()` before opening
+    /// the live SwiftData container — once the production cutover
+    /// flips `makeContainer()` to V6, this must run first so an
+    /// existing V5 store is brought up to V6 shape.
+    ///
+    /// Failure semantics:
+    /// - Marker already present → no-op return.
+    /// - No prior store on disk (fresh install) → write marker, return.
+    /// - Extraction throws → V5 store untouched, error propagates.
+    ///   `PersistenceFailureView` surfaces with restore options.
+    /// - Wipe / V6-open / import throws after extraction → the
+    ///   pre-v6 JSON snapshot exists on disk; PersistenceFailureView
+    ///   offers it for re-import.
+    /// - Marker write throws → V6 store is populated, but the next
+    ///   launch will re-migrate (no-op-ish: no V5 store, so the
+    ///   "fresh install" branch fires and just writes the marker).
+    @MainActor
+    static func migrateV5toV6IfNeeded() throws {
+        let fm = FileManager.default
+        guard let markerURL = v6MigrationMarkerURL else {
+            // Bad sandbox; don't try to migrate without somewhere to
+            // record success — caller will get the same error opening
+            // the container itself.
+            return
+        }
+        if fm.fileExists(atPath: markerURL.path) { return }
+
+        guard let storeURL = defaultStoreURL,
+              fm.fileExists(atPath: storeURL.path) else {
+            // Fresh install: no migration to do; just record that
+            // we're V6-shape so future launches skip this check.
+            try writeV6Marker()
+            return
+        }
+
+        // Extract V5 → InventoryBackup. SQLite-direct, no SwiftData
+        // container opened, so no V5-frozen @Model classes load.
+        let backup = try SqliteV5Extractor.extract(from: storeURL)
+
+        // Snapshot to pre-v6 JSON BEFORE the destructive wipe.
+        if let preURL = preV6MigrationJSONURL {
+            let json = try InventoryBackupService.encode(backup)
+            try json.write(to: preURL, options: .atomic)
+        }
+
+        // Wipe the V5 store + sidecars + external blobs.
+        try removeStoreOnDisk()
+
+        // Open a fresh V6 container, no migration plan needed.
+        // Pass `url:` explicitly so the override-aware
+        // `defaultStoreURL` is honored under tests.
+        let v6Schema = Schema(versionedSchema: InventorySchemaV6.self)
+        let v6Config = ModelConfiguration(
+            schema: v6Schema,
+            url: storeURL,
+            allowsSave: true,
+            cloudKitDatabase: .none
+        )
+        let v6Container = try ModelContainer(for: v6Schema, configurations: [v6Config])
+
+        // Import the extracted data.
+        try InventoryBackupService.replaceAll(
+            with: backup,
+            in: v6Container.mainContext
+        )
+
+        // Mark migration complete. Container goes out of scope at
+        // function return; the caller's makeContainer() reopens the
+        // now-populated V6 store.
+        try writeV6Marker()
+    }
+
+    /// Write the v6 marker file. Idempotent — overwrites an existing
+    /// marker with current timestamp content.
+    private static func writeV6Marker() throws {
+        guard let url = v6MigrationMarkerURL else { return }
+        let content = "schema-v6 migrated at \(Date())\n".data(using: .utf8) ?? Data()
+        try content.write(to: url, options: .atomic)
+    }
+
     /// Replace the live store on disk with the contents of `snapshot`.
     /// Wipes the live store first (same as `removeStoreOnDisk`) so the
     /// restore lands cleanly. Caller must ensure no `ModelContainer`
