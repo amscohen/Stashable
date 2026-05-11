@@ -104,9 +104,10 @@ struct PersistenceRoot: View {
 /// Kept outside the view so `PersistenceFailureView` can also use them
 /// during recovery.
 enum PersistenceLoader {
-    /// Build the primary on-disk container. Throws if SwiftData can't open
-    /// or migrate the store — the caller (PersistenceRoot) turns that into
-    /// a `.failed` state rather than a fatal error.
+    /// Build the primary on-disk container. Throws if SwiftData can't
+    /// open or migrate the store — the caller (PersistenceRoot) turns
+    /// that into a `.failed` state rather than a fatal error.
+    @MainActor
     static func makeContainer() throws -> ModelContainer {
         // Defense in depth: copy the SQLite store + sidecars + external
         // data to a timestamped snapshot folder *before* opening it. If
@@ -115,7 +116,15 @@ enum PersistenceLoader {
         // file-copy per launch (cheap; bounded by retention).
         snapshotStoreOnDisk()
 
-        let schema = Schema(versionedSchema: InventorySchemaV5.self)
+        // Bring V5 stores up to V6 shape via sqlite-direct extract →
+        // JSON → wipe → fresh V6 import. Idempotent on the v6 marker
+        // file; no-op once an install is V6-shape. Has to run BEFORE
+        // SwiftData touches the on-disk store, because we don't want
+        // V6 schema to lightweight-migrate a V5 store on its own —
+        // we want our atomic snapshotted path.
+        try migrateV5toV6IfNeeded()
+
+        let schema = Schema(versionedSchema: InventorySchemaV6.self)
         // Local-only store. To enable CloudKit sync later, swap the line
         // below to `.private("iCloud.HW.Inventory")` and complete the
         // manual setup (iCloud capability, container registration, schema
@@ -126,15 +135,13 @@ enum PersistenceLoader {
             allowsSave: true,
             cloudKitDatabase: .none
         )
-        // V5 is a label-only promotion of V4 — same `@Model` classes,
-        // new `versionIdentifier`. Existing V4 stores match V5's hash
-        // and open as no-ops. Older V1/V2/V3 stores walk to V4 via the
-        // migration plan and SwiftData lightweight-promotes the result
-        // to V5 (same shape). If migration ever throws, the recovery
-        // view restores from the JSON auto-backup.
+        // V6 dropped the V4-era dual-write legacy fields. No
+        // migrationPlan: ancient V1–V4 stores can't lightweight-migrate
+        // here (the frozen classes that anchored those stages were
+        // deleted to dodge Wall #1). Such stores throw on open and
+        // fall through to PersistenceFailureView for backup restore.
         return try ModelContainer(
             for: schema,
-            migrationPlan: InventoryMigrationPlan.self,
             configurations: [config]
         )
     }

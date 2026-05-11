@@ -215,32 +215,20 @@ class Item {
     }
     
     /// Soft-consume a single active instance identified by a per-unit
-    /// QR code. V5: routes through `InventoryMutations.consume` so the
-    /// row stays in the store (status flips to `.consumed`) but legacy
-    /// `binStorages.instanceQRDates` / `unallocatedQuantity` decrement.
-    /// Returns (consumed, bin) — bin is nil if the unit was
-    /// unallocated. Already-consumed instances are skipped so a
-    /// re-scan of the same label doesn't double-consume.
+    /// QR code. Routes through `InventoryMutations.consume` so the
+    /// row stays in the store with `status == .consumed`. Returns
+    /// (consumed, bin) — bin is nil if the unit was unallocated.
+    /// Already-consumed instances are skipped so a re-scan of the
+    /// same label doesn't double-consume.
+    ///
+    /// V6: the legacy SKU-level-QR fallback that V4-era code paths
+    /// relied on is gone. Per-unit QRs are the only match path.
     func consumeInstance(byQR qr: String) -> (Bool, Bin?) {
-        // 1. New shape: scanned QR matches an *active* per-unit ItemInstance.
         if let match = instances.first(where: { $0.qrCode == qr && $0.isActive }) {
             let bin = match.bin
             guard let context = match.modelContext else { return (false, nil) }
             InventoryMutations.consume(match, in: context)
             return (true, bin)
-        }
-        // 2. Legacy fallback: scanned QR is the item-level SKU QR
-        // (`Item.qrCode`) and no instance carries it. Pre-V4 code paths
-        // and the V4 ItemDetailView/QuickAdd flows still mint Item.qrCode
-        // for new items without attaching it to an instance, so this
-        // fallback fires when those SKUs are scanned. Pick any
-        // active unallocated instance and consume it — non-deterministic
-        // which one, but the dual-write count stays consistent.
-        if let itemQR = self.qrCode, itemQR == qr,
-           let target = instances.first(where: { $0.bin == nil && $0.isActive }),
-           let context = target.modelContext {
-            InventoryMutations.consume(target, in: context)
-            return (true, nil)
         }
         return (false, nil)
     }
