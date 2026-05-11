@@ -19,7 +19,15 @@ import SwiftData
 import SQLite3
 @testable import Stashable
 
-@Suite("V5 SQLite schema discovery", .serialized)
+/// Disabled by default — this is a developer harness, not a regression
+/// test. Run it on demand by exporting `RUN_SCHEMA_DISCOVERY=1` before
+/// `xcodebuild test`. Keeping it gated saves ~25s on every full test
+/// run and prevents accidental dumps cluttering CI logs.
+@Suite(
+    "V5 SQLite schema discovery",
+    .serialized,
+    .enabled(if: ProcessInfo.processInfo.environment["RUN_SCHEMA_DISCOVERY"] != nil)
+)
 @MainActor
 struct SqliteSchemaDiscoveryTests {
 
