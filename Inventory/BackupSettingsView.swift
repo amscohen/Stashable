@@ -38,6 +38,10 @@ struct BackupSettingsView: View {
     @State private var errorMessage: String?
     @State private var successMessage: String?
 
+    // Auto-backup list state (refreshed on appear + after each save).
+    @State private var autoBackupFiles: [URL] = []
+    @State private var preV6BackupURL: URL?
+
     // Print queue
     @ObservedObject private var printQueue = LabelPrintQueue.shared
     @State private var showingPrintQueue = false
@@ -151,6 +155,42 @@ struct BackupSettingsView: View {
                 }
 
                 Section {
+                    if let preV6 = preV6BackupURL {
+                        Button {
+                            restoreAutoBackup(from: preV6)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label("Pre-V6 Migration Snapshot",
+                                      systemImage: "arrow.uturn.backward.circle.fill")
+                                Text("Captured just before the V6 schema upgrade.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .tint(.orange)
+                        .disabled(isWorking)
+                    }
+                    if autoBackupFiles.isEmpty && preV6BackupURL == nil {
+                        Text("No automatic backups yet — they're written after every save.")
+                            .font(.callout)
+                            .foregroundStyle(.secondary)
+                    } else {
+                        ForEach(autoBackupFiles, id: \.self) { url in
+                            Button {
+                                restoreAutoBackup(from: url)
+                            } label: {
+                                autoBackupRow(url: url)
+                            }
+                            .disabled(isWorking)
+                        }
+                    }
+                } header: {
+                    Text("Automatic Backups")
+                } footer: {
+                    Text("A JSON snapshot is written automatically after every save (debounced 30s). Up to \(PersistenceLoader.autoBackupRetention) are retained, oldest pruned. Tap one to restore — your current data is replaced with that snapshot.")
+                }
+
+                Section {
                     Button {
                         exportBackup()
                     } label: {
@@ -195,6 +235,7 @@ struct BackupSettingsView: View {
             .task {
                 await refreshStats()
                 ensureIncludedInBackup()
+                refreshAutoBackupList()
             }
             .sheet(isPresented: $showingPrintQueue) {
                 PrintQueueView()
@@ -307,12 +348,76 @@ struct BackupSettingsView: View {
                 }
                 await MainActor.run {
                     successMessage = "Restored \(imported.items.count) item(s), \(imported.bins.count) container(s), and \(imported.tags.count) tag(s)."
+                    refreshAutoBackupList()
                 }
             } catch {
                 await MainActor.run {
                     modelContext.rollback()
                     errorMessage = "Import failed: \(error.localizedDescription)"
                 }
+            }
+        }
+    }
+
+    // MARK: - Auto-backup browsing
+
+    /// Refresh the list of auto-backup files + the pre-V6 snapshot URL.
+    /// Called on appear and after a successful restore so the list
+    /// reflects current disk state.
+    private func refreshAutoBackupList() {
+        autoBackupFiles = PersistenceLoader.autoBackupFiles()
+        if let url = PersistenceLoader.preV6MigrationJSONURL,
+           FileManager.default.fileExists(atPath: url.path) {
+            preV6BackupURL = url
+        } else {
+            preV6BackupURL = nil
+        }
+    }
+
+    /// Single-tap row: load + decode the backup, then surface the
+    /// standard "Replace all data?" confirm alert. Reusing the same
+    /// destructive-confirmation flow as the file-picker import keeps
+    /// the UX consistent.
+    private func restoreAutoBackup(from url: URL) {
+        do {
+            let data = try Data(contentsOf: url)
+            let backup = try InventoryBackupService.decode(data)
+            pendingImport = backup
+            showingReplaceConfirm = true
+        } catch let error as BackupError {
+            errorMessage = error.localizedDescription
+        } catch {
+            errorMessage = "Couldn't read backup: \(error.localizedDescription)"
+        }
+    }
+
+    @ViewBuilder
+    private func autoBackupRow(url: URL) -> some View {
+        let modified = (try? url.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
+        let size = (try? url.resourceValues(forKeys: [.fileSizeKey]))?.fileSize
+        HStack {
+            Image(systemName: "clock.arrow.circlepath")
+                .foregroundStyle(.blue)
+                .frame(width: 24)
+            VStack(alignment: .leading, spacing: 2) {
+                if let modified {
+                    Text(modified, format: .dateTime.month(.abbreviated).day().hour().minute())
+                        .font(.body)
+                } else {
+                    Text(url.lastPathComponent).font(.body)
+                }
+                if let modified {
+                    Text(modified, format: .relative(presentation: .named))
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
+            }
+            Spacer()
+            if let size {
+                Text(ByteCountFormatter.string(fromByteCount: Int64(size), countStyle: .file))
+                    .font(.caption2)
+                    .foregroundStyle(.tertiary)
+                    .monospacedDigit()
             }
         }
     }
