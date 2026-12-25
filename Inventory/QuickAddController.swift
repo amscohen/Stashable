@@ -500,7 +500,7 @@ final class QuickAddController {
             recognizedObjects: recognizedObjects,
             userItems: existingItems
         )
-        suggestedNames = Array(Set(smartSuggestions)).prefix(8).map { $0 }
+        suggestedNames = Array(smartSuggestions.stableUnique().prefix(8))
         detectedBarcodes = await barcodes
 
         if let firstObject = recognizedObjects.first {
@@ -512,8 +512,7 @@ final class QuickAddController {
             let contextualTags = contextualSuggestionNames.compactMap { tagName in
                 allTags.first { $0.name.localizedCaseInsensitiveContains(tagName) }
             }
-            let combinedTags = Array(Set(suggestedTags + contextualTags))
-            suggestedTags = Array(combinedTags.prefix(5))
+            suggestedTags = Array((suggestedTags + contextualTags).stableUnique().prefix(5))
         }
 
         if itemName.isEmpty, let firstSuggestion = suggestedNames.first {

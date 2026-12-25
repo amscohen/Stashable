@@ -472,16 +472,30 @@ struct QuickAddControllerTests {
         #expect(service.smartSuggestionsCalls == 1)
     }
 
-    @Test("Smart suggestions populate name only when it was empty")
+    @Test("Smart suggestions populate name with the first suggestion")
     func analyzeFillsEmptyName() async {
         let c = QuickAddController()
         let service = FakeRecognitionService()
-        service.smartSuggestionsFixture = ["Peanut Butter"]
+        service.smartSuggestionsFixture = ["Peanut Butter", "Olive Oil", "Rice"]
 
         await c.analyzeImage(stubImage(), service: service, existingItems: [], allTags: [])
 
+        // stableUnique preserves first-occurrence order, so "Peanut
+        // Butter" wins every run — the previous Array(Set(_)) dedup
+        // was order-unstable.
         #expect(c.itemName == "Peanut Butter")
-        #expect(c.suggestedNames.contains("Peanut Butter"))
+        #expect(c.suggestedNames == ["Peanut Butter", "Olive Oil", "Rice"])
+    }
+
+    @Test("Duplicate suggestions dedup stably in place")
+    func analyzeDedupsSuggestionsStably() async {
+        let c = QuickAddController()
+        let service = FakeRecognitionService()
+        service.smartSuggestionsFixture = ["Peanut Butter", "Olive Oil", "Peanut Butter", "Rice"]
+
+        await c.analyzeImage(stubImage(), service: service, existingItems: [], allTags: [])
+
+        #expect(c.suggestedNames == ["Peanut Butter", "Olive Oil", "Rice"])
     }
 
     @Test("Smart suggestions don't clobber an existing name")

@@ -571,8 +571,13 @@ struct ImageQualityResult {
 }
 
 // MARK: - Array Extension for Unique Elements
+
 extension Array where Element: Hashable {
-    func unique() -> [Element] {
-        return Array(Set(self))
+    /// Deduplicate while keeping first-occurrence order. `Array(Set(_))`
+    /// is unstable across runs, which breaks any "take the first
+    /// suggestion" logic downstream.
+    func stableUnique() -> [Element] {
+        var seen = Set<Element>()
+        return filter { seen.insert($0).inserted }
     }
 }
