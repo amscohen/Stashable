@@ -49,8 +49,8 @@ struct QuantityAdjustmentView: View {
                 }
 
                 Section("Quantity Management") {
-                    Stepper("Unallocated: \(item.unallocatedQuantity)", value: Binding(
-                        get: { item.unallocatedQuantity },
+                    Stepper("Unallocated: \(item.unallocatedInstanceCount)", value: Binding(
+                        get: { item.unallocatedInstanceCount },
                         set: { newValue in
                             updateUnallocatedQuantity(to: newValue)
                         }
@@ -132,7 +132,7 @@ struct QuantityAdjustmentView: View {
     }
     
     private func updateUnallocatedQuantity(to newValue: Int) {
-        let delta = newValue - item.unallocatedQuantity
+        let delta = newValue - item.unallocatedInstanceCount
         if delta > 0 {
             let added = InventoryMutations.add(
                 count: delta, of: item, to: nil, in: modelContext, dateAdded: adjustmentDate
@@ -155,7 +155,7 @@ struct QuantityAdjustmentView: View {
         let delta = newValue - current
         if delta > 0 {
             // Prefer existing unallocated → add fresh for any remainder.
-            let unallocated = item.unallocatedQuantity
+            let unallocated = item.unallocatedInstanceCount
             let toMove = min(delta, unallocated)
             let toAdd = delta - toMove
             if toMove > 0 {
@@ -234,7 +234,7 @@ struct QuickQuantityAdjuster: View {
                 // full "Adjust All" sheet (or scan-to-remove elsewhere) —
                 // this way every addition is attributable to a date the
                 // user chose, instead of being silently stamped as today.
-                Text("\(item.unallocatedQuantity)")
+                Text("\(item.unallocatedInstanceCount)")
                     .font(.headline)
                     .monospacedDigit()
                     .frame(minWidth: 30)
@@ -305,15 +305,16 @@ struct QuickQuantityAdjuster: View {
 
 /// Small sheet shown when the user taps the "+" button on an item's
 /// Quick Adjust row. Prompts for how many units to add and the date
-/// they entered inventory, then applies the delta to `unallocatedQuantity`
-/// and stamps the item's `dateAdded`.
+/// they entered inventory, then inserts that many `ItemInstance`
+/// rows via `InventoryMutations.add` and stamps the item's
+/// `dateAdded`.
 private struct QuickAddQuantitySheet: View {
     let item: Item
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
 
     /// All bins, sorted by name. `nil` selection means "unallocated" —
-    /// the added quantity lands on `item.unallocatedQuantity` instead of
+    /// the added instances are inserted with `bin == nil` instead of
     /// a specific container.
     @Query(sort: \Bin.name) private var allBins: [Bin]
 
@@ -341,7 +342,7 @@ private struct QuickAddQuantitySheet: View {
                     HStack {
                         Text("Current Unallocated")
                         Spacer()
-                        Text("\(item.unallocatedQuantity)").foregroundColor(.secondary)
+                        Text("\(item.unallocatedInstanceCount)").foregroundColor(.secondary)
                     }
                 }
 
