@@ -265,7 +265,7 @@ extension QuickAddItemView {
                         updateContextualTagSuggestions(for: newValue)
                     }
 
-                if !suggestedNames.isEmpty {
+                if !controller.suggestedNames.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Suggestions from photo:")
                             .font(.caption)
@@ -274,7 +274,7 @@ extension QuickAddItemView {
                         LazyVGrid(columns: [
                             GridItem(.adaptive(minimum: 100))
                         ], spacing: 8) {
-                            ForEach(suggestedNames, id: \.self) { suggestion in
+                            ForEach(controller.suggestedNames, id: \.self) { suggestion in
                                 Button(suggestion) {
                                     controller.itemName = suggestion
                                 }
@@ -294,13 +294,13 @@ extension QuickAddItemView {
                 TextField("Notes (Optional)", text: $controller.notes, axis: .vertical)
                     .lineLimit(2...4)
 
-                if !detectedBarcodes.isEmpty {
+                if !controller.detectedBarcodes.isEmpty {
                     VStack(alignment: .leading, spacing: 8) {
                         Text("Detected Barcode:")
                             .font(.caption)
                             .foregroundColor(.secondary)
 
-                        ForEach(detectedBarcodes, id: \.self) { code in
+                        ForEach(controller.detectedBarcodes, id: \.self) { code in
                             Button(action: {
                                 controller.barcode = code
                             }) {

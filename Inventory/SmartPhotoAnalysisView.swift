@@ -15,7 +15,7 @@ struct SmartPhotoAnalysisView: View {
     /// extraction picks the first photo that yields non-empty facts so a
     /// single label shot doesn't get drowned out by other product photos.
     let imageDataList: [Data]
-    @StateObject private var recognitionService = ObjectRecognitionService()
+    @State private var recognitionService = ObjectRecognitionService()
     @Binding var suggestedName: String
     @Binding var suggestedNotes: String
     @Binding var detectedBarcode: String

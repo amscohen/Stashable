@@ -77,6 +77,14 @@ final class QuickAddController {
     var detectedWeight: String?
     var suggestedTags: [Tag] = []
 
+    // MARK: - Analysis progress
+
+    var isAnalyzing = false
+    var analysisComplete = false
+    var imageQualityResult: ImageQualityResult?
+    var suggestedNames: [String] = []
+    var detectedBarcodes: [String] = []
+
     // MARK: - Scan entry state
 
     var enteredViaBarcodeScan: Bool = false
@@ -467,6 +475,76 @@ final class QuickAddController {
         onFinish()
     }
 
+    // MARK: - Analysis
+
+    /// Drive the four-way parallel analysis pipeline, folding results
+    /// into the controller's state and advancing to `.review`. The
+    /// `onUPCDetected` closure is called on the main actor after the
+    /// barcode pass completes if the detected code looks like a UPC —
+    /// callers wire that to the view-side USDA lookup helper.
+    func analyzeImage(_ image: UIImage,
+                      service: any RecognitionServicing,
+                      existingItems: [Item],
+                      allTags: [Tag],
+                      onUPCDetected: ((String) async -> Void)? = nil) async {
+        isAnalyzing = true
+        imageQualityResult = service.analyzeImageQuality(image)
+
+        async let objects = service.analyzeImage(image)
+        async let barcodes = service.detectBarcodes(in: image)
+        async let nutrition = service.detectNutritionFacts(in: image)
+        async let productInfo = service.detectProductInfo(in: image)
+
+        let recognizedObjects = await objects
+        let smartSuggestions = service.getSmartSuggestions(
+            recognizedObjects: recognizedObjects,
+            userItems: existingItems
+        )
+        suggestedNames = Array(Set(smartSuggestions)).prefix(8).map { $0 }
+        detectedBarcodes = await barcodes
+
+        if let firstObject = recognizedObjects.first {
+            suggestedTags = service.getSuggestedTags(firstObject, allTags: allTags)
+        }
+
+        if !itemName.isEmpty {
+            let contextualSuggestionNames = TagSuggestionEngine.suggestTags(for: itemName)
+            let contextualTags = contextualSuggestionNames.compactMap { tagName in
+                allTags.first { $0.name.localizedCaseInsensitiveContains(tagName) }
+            }
+            let combinedTags = Array(Set(suggestedTags + contextualTags))
+            suggestedTags = Array(combinedTags.prefix(5))
+        }
+
+        if itemName.isEmpty, let firstSuggestion = suggestedNames.first {
+            itemName = firstSuggestion
+        }
+
+        if barcode.isEmpty, let firstBarcode = detectedBarcodes.first {
+            barcode = firstBarcode
+        }
+
+        detectedNutritionFacts = await nutrition
+
+        if let upc = upcFromBarcode(barcode) {
+            await onUPCDetected?(upc)
+        }
+
+        let info = await productInfo
+        detectedPrice = info.price
+        detectedWeight = info.weight
+        if itemPrice.isEmpty, let p = info.price {
+            itemPrice = String(format: "%.2f", p)
+        }
+        if itemWeight.isEmpty, let w = info.weight {
+            itemWeight = w
+        }
+
+        isAnalyzing = false
+        analysisComplete = true
+        currentStep = .review
+    }
+
     // MARK: - Reset
 
     /// Drop the draft so the capture screen can start fresh.
@@ -481,6 +559,10 @@ final class QuickAddController {
         itemPrice = ""
         itemWeight = ""
         suggestedTags = []
+        suggestedNames = []
+        detectedBarcodes = []
+        imageQualityResult = nil
+        analysisComplete = false
         enteredViaBarcodeScan = false
         scannedQRCodeValue = ""
         currentStep = .capture

@@ -8,13 +8,30 @@
 import Vision
 import UIKit
 import CoreML
-import Combine
 import NaturalLanguage
+import Observation
+
+/// Testable surface the Quick Add flow reads image-analysis through.
+/// `ObjectRecognitionService` is the live Vision/CoreML
+/// implementation; tests pass a fake that returns deterministic
+/// fixtures so the flow's analyze step can be driven without an
+/// image pipeline.
+@MainActor
+protocol RecognitionServicing: AnyObject {
+    func analyzeImageQuality(_ image: UIImage) -> ImageQualityResult
+    func analyzeImage(_ image: UIImage) async -> [String]
+    func detectBarcodes(in image: UIImage) async -> [String]
+    func detectNutritionFacts(in image: UIImage) async -> NutritionFacts?
+    func detectProductInfo(in image: UIImage) async -> ProductInfo
+    func getSmartSuggestions(recognizedObjects: [String], userItems: [Item]) -> [String]
+    func getSuggestedTags(_ objectName: String, allTags: [Tag]) -> [Tag]
+}
 
 @MainActor
-class ObjectRecognitionService: ObservableObject {
-    @Published var recognizedObjects: [String] = []
-    @Published var isAnalyzing = false
+@Observable
+class ObjectRecognitionService: RecognitionServicing {
+    var recognizedObjects: [String] = []
+    var isAnalyzing = false
     
     // Category mappings for inventory items
     private let inventoryCategories: [String: [String]] = [

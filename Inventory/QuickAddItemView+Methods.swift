@@ -14,77 +14,23 @@ import UIKit
 import Photos
 
 extension QuickAddItemView {
-    func analyzeImageWithQuality(_ image: UIImage) async {
-        isAnalyzing = true
-
-        imageQualityResult = recognitionService.analyzeImageQuality(image)
-
-        async let objects = recognitionService.analyzeImage(image)
-        async let barcodes = recognitionService.detectBarcodes(in: image)
-        async let nutrition = recognitionService.detectNutritionFacts(in: image)
-        async let productInfo = recognitionService.detectProductInfo(in: image)
-
-        let recognizedObjects = await objects
-        let smartSuggestions = recognitionService.getSmartSuggestions(
-            recognizedObjects: recognizedObjects,
-            userItems: Array(existingItems)
-        )
-
-        suggestedNames = Array(Set(smartSuggestions)).prefix(8).map { $0 }
-        detectedBarcodes = await barcodes
-
-        if let firstObject = recognizedObjects.first {
-            controller.suggestedTags = recognitionService.getSuggestedTags(firstObject, allTags: Array(allTags))
-        }
-
-        if !controller.itemName.isEmpty {
-            let contextualSuggestionNames = TagSuggestionEngine.suggestTags(for: controller.itemName)
-            let contextualTags = contextualSuggestionNames.compactMap { tagName in
-                allTags.first { $0.name.localizedCaseInsensitiveContains(tagName) }
-            }
-            let combinedTags = Array(Set(controller.suggestedTags + contextualTags))
-            controller.suggestedTags = Array(combinedTags.prefix(5))
-        }
-
-        if controller.itemName.isEmpty, let firstSuggestion = suggestedNames.first {
-            controller.itemName = firstSuggestion
-        }
-
-        if controller.barcode.isEmpty, let firstBarcode = detectedBarcodes.first {
-            controller.barcode = firstBarcode
-        }
-
-        controller.detectedNutritionFacts = await nutrition
-
-        if let upc = controller.upcFromBarcode(controller.barcode) {
-            await lookupUSDA(for: upc)
-        }
-
-        let info = await productInfo
-        controller.detectedPrice = info.price
-        controller.detectedWeight = info.weight
-        if controller.itemPrice.isEmpty, let p = info.price {
-            controller.itemPrice = String(format: "%.2f", p)
-        }
-        if controller.itemWeight.isEmpty, let w = info.weight {
-            controller.itemWeight = w
-        }
-
-        isAnalyzing = false
-        analysisComplete = true
-        controller.currentStep = .review
-    }
-
+    /// View-side analyze trigger. Hands the image + concrete
+    /// dependencies to the controller and wires the USDA lookup
+    /// callback so a detected UPC fires an async fill.
     func analyzeImage() async {
         guard let image = capturedImage else { return }
-        await analyzeImageWithQuality(image)
+        await controller.analyzeImage(
+            image,
+            service: recognitionService,
+            existingItems: Array(existingItems),
+            allTags: Array(allTags),
+            onUPCDetected: { upc in await self.lookupUSDA(for: upc) }
+        )
     }
 
     func retakePhoto() {
         capturedImage = nil
         controller.resetForRetake()
-        suggestedNames = []
-        detectedBarcodes = []
         showingCamera = true
     }
 

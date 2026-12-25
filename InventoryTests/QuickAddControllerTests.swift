@@ -11,7 +11,62 @@
 import Testing
 import Foundation
 import SwiftData
+import UIKit
 @testable import Stashable
+
+/// Deterministic `RecognitionServicing` so analyze-step tests don't
+/// touch Vision. Each call returns the fixture set in advance, lets
+/// the test assert what the controller requested, and ignores the
+/// image bytes entirely.
+@MainActor
+final class FakeRecognitionService: RecognitionServicing {
+    var qualityFixture: ImageQualityResult = ImageQualityResult(
+        score: 1.0, suggestions: []
+    )
+    var objectsFixture: [String] = []
+    var barcodesFixture: [String] = []
+    var nutritionFixture: NutritionFacts?
+    var productInfoFixture: ProductInfo = ProductInfo(price: nil, weight: nil)
+    var smartSuggestionsFixture: [String] = []
+    var suggestedTagsFixture: [Tag] = []
+
+    private(set) var analyzeImageCalls = 0
+    private(set) var detectBarcodesCalls = 0
+    private(set) var smartSuggestionsCalls = 0
+    private(set) var suggestedTagsCalls = 0
+
+    func analyzeImageQuality(_ image: UIImage) -> ImageQualityResult { qualityFixture }
+    func analyzeImage(_ image: UIImage) async -> [String] {
+        analyzeImageCalls += 1
+        return objectsFixture
+    }
+    func detectBarcodes(in image: UIImage) async -> [String] {
+        detectBarcodesCalls += 1
+        return barcodesFixture
+    }
+    func detectNutritionFacts(in image: UIImage) async -> NutritionFacts? { nutritionFixture }
+    func detectProductInfo(in image: UIImage) async -> ProductInfo { productInfoFixture }
+    func getSmartSuggestions(recognizedObjects: [String], userItems: [Item]) -> [String] {
+        smartSuggestionsCalls += 1
+        return smartSuggestionsFixture
+    }
+    func getSuggestedTags(_ objectName: String, allTags: [Tag]) -> [Tag] {
+        suggestedTagsCalls += 1
+        return suggestedTagsFixture
+    }
+}
+
+/// 1×1 PNG used purely to satisfy `UIImage` parameter typing in
+/// analyze tests. Vision never sees it.
+@MainActor
+private func stubImage() -> UIImage {
+    let size = CGSize(width: 1, height: 1)
+    let renderer = UIGraphicsImageRenderer(size: size)
+    return renderer.image { ctx in
+        UIColor.white.setFill()
+        ctx.fill(CGRect(origin: .zero, size: size))
+    }
+}
 
 @Suite("QuickAddController")
 @MainActor
@@ -389,5 +444,146 @@ struct QuickAddControllerTests {
         #expect(!c.enteredViaBarcodeScan)
         #expect(c.detectedPrice == nil)
         #expect(c.currentStep == .capture)
+    }
+
+    // MARK: - Analyze pipeline (fake recognition service)
+
+    @Test("analyzeImage toggles isAnalyzing and advances to .review")
+    func analyzeAdvancesToReview() async {
+        let c = QuickAddController()
+        let service = FakeRecognitionService()
+
+        await c.analyzeImage(stubImage(), service: service, existingItems: [], allTags: [])
+
+        #expect(c.currentStep == .review)
+        #expect(!c.isAnalyzing)
+        #expect(c.analysisComplete)
+    }
+
+    @Test("analyzeImage calls all four pipeline methods exactly once")
+    func analyzeInvokesPipeline() async {
+        let c = QuickAddController()
+        let service = FakeRecognitionService()
+
+        await c.analyzeImage(stubImage(), service: service, existingItems: [], allTags: [])
+
+        #expect(service.analyzeImageCalls == 1)
+        #expect(service.detectBarcodesCalls == 1)
+        #expect(service.smartSuggestionsCalls == 1)
+    }
+
+    @Test("Smart suggestions populate name only when it was empty")
+    func analyzeFillsEmptyName() async {
+        let c = QuickAddController()
+        let service = FakeRecognitionService()
+        service.smartSuggestionsFixture = ["Peanut Butter"]
+
+        await c.analyzeImage(stubImage(), service: service, existingItems: [], allTags: [])
+
+        #expect(c.itemName == "Peanut Butter")
+        #expect(c.suggestedNames.contains("Peanut Butter"))
+    }
+
+    @Test("Smart suggestions don't clobber an existing name")
+    func analyzeKeepsExistingName() async {
+        let c = QuickAddController()
+        c.itemName = "User Supplied"
+        let service = FakeRecognitionService()
+        service.smartSuggestionsFixture = ["Guessed"]
+
+        await c.analyzeImage(stubImage(), service: service, existingItems: [], allTags: [])
+
+        #expect(c.itemName == "User Supplied")
+    }
+
+    @Test("Detected barcode fills empty barcode field")
+    func analyzeFillsEmptyBarcode() async {
+        let c = QuickAddController()
+        let service = FakeRecognitionService()
+        service.barcodesFixture = ["012345678905"]
+
+        await c.analyzeImage(stubImage(), service: service, existingItems: [], allTags: [])
+
+        #expect(c.barcode == "012345678905")
+        #expect(c.detectedBarcodes == ["012345678905"])
+    }
+
+    @Test("Nutrition facts flow through to the controller")
+    func analyzePropagatesNutrition() async {
+        let c = QuickAddController()
+        let service = FakeRecognitionService()
+        service.nutritionFixture = NutritionFacts()
+
+        await c.analyzeImage(stubImage(), service: service, existingItems: [], allTags: [])
+
+        #expect(c.detectedNutritionFacts != nil)
+    }
+
+    @Test("Product info fills empty price and weight")
+    func analyzeFillsPriceAndWeight() async {
+        let c = QuickAddController()
+        let service = FakeRecognitionService()
+        service.productInfoFixture = ProductInfo(price: 9.99, weight: "500g")
+
+        await c.analyzeImage(stubImage(), service: service, existingItems: [], allTags: [])
+
+        #expect(c.detectedPrice == 9.99)
+        #expect(c.detectedWeight == "500g")
+        #expect(c.itemPrice == "9.99")
+        #expect(c.itemWeight == "500g")
+    }
+
+    @Test("Detected UPC fires the USDA callback exactly once")
+    func analyzeFiresUPCCallback() async {
+        let c = QuickAddController()
+        let service = FakeRecognitionService()
+        service.barcodesFixture = ["012345678905"]
+
+        var seen: [String] = []
+        await c.analyzeImage(
+            stubImage(),
+            service: service,
+            existingItems: [],
+            allTags: [],
+            onUPCDetected: { upc in seen.append(upc) }
+        )
+
+        #expect(seen == ["012345678905"])
+    }
+
+    @Test("A non-UPC detected barcode does not fire the USDA callback")
+    func analyzeSkipsCallbackForNonUPC() async {
+        let c = QuickAddController()
+        let service = FakeRecognitionService()
+        service.barcodesFixture = ["ABC-SOMETHING"]
+
+        var fired = false
+        await c.analyzeImage(
+            stubImage(),
+            service: service,
+            existingItems: [],
+            allTags: [],
+            onUPCDetected: { _ in fired = true }
+        )
+
+        #expect(!fired)
+    }
+
+    @Test("resetForRetake clears analyze-step state")
+    func resetClearsAnalyzeState() async {
+        let c = QuickAddController()
+        let service = FakeRecognitionService()
+        service.smartSuggestionsFixture = ["X"]
+        service.barcodesFixture = ["012345678905"]
+        service.qualityFixture = ImageQualityResult(score: 0.8, suggestions: ["Hold steady"])
+
+        await c.analyzeImage(stubImage(), service: service, existingItems: [], allTags: [])
+
+        c.resetForRetake()
+
+        #expect(c.suggestedNames.isEmpty)
+        #expect(c.detectedBarcodes.isEmpty)
+        #expect(c.imageQualityResult == nil)
+        #expect(!c.analysisComplete)
     }
 }

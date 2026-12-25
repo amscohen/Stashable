@@ -34,7 +34,7 @@ extension QuickAddItemView {
                     .foregroundColor(.secondary)
             }
 
-            if let qualityResult = imageQualityResult {
+            if let qualityResult = controller.imageQualityResult {
                 QualityFeedbackView(result: qualityResult)
             }
 
@@ -42,10 +42,8 @@ extension QuickAddItemView {
         }
         .padding()
         .onAppear {
-            if let image = capturedImage {
-                Task {
-                    await analyzeImageWithQuality(image)
-                }
+            if capturedImage != nil {
+                Task { await analyzeImage() }
             }
         }
     }

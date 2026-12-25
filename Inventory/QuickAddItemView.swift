@@ -29,7 +29,7 @@ struct QuickAddItemView: View {
 
     let barcodeGenerator: any BarcodeGenerating
 
-    @StateObject var recognitionService = ObjectRecognitionService()
+    @State var recognitionService = ObjectRecognitionService()
     @Query(sort: \Item.name) var existingItems: [Item]
     @Query(sort: \Tag.name) var allTags: [Tag]
     @Query(sort: \Bin.name) var availableBins: [Bin]
@@ -40,9 +40,9 @@ struct QuickAddItemView: View {
     /// methods, assert the resulting state.
     @State var controller = QuickAddController()
 
-    // Presentation-only state (sheet booleans, cached media, analysis
-    // progress). None of this needs to be unit-testable; it belongs to
-    // the SwiftUI runtime.
+    // Presentation-only state (sheet booleans, cached media). None of
+    // this needs to be unit-testable; it belongs to the SwiftUI
+    // runtime.
     @State var capturedImage: UIImage?
     @State var showingCamera = false
     @State var showingCameraUnavailableAlert = false
@@ -54,11 +54,6 @@ struct QuickAddItemView: View {
     @State var showingBarcodeScanner = false
     @State var showingQRScanner = false
 
-    @State var suggestedNames: [String] = []
-    @State var detectedBarcodes: [String] = []
-    @State var isAnalyzing = false
-    @State var analysisComplete = false
-    @State var imageQualityResult: ImageQualityResult?
     @State var selectedExistingItem: Item?
 
     // USDA settings come from @AppStorage; their values feed into the
