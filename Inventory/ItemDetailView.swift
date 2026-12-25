@@ -128,7 +128,7 @@ struct ItemDetailView: View {
         self._isEditing = State(initialValue: item == nil)
         
         self._name = State(initialValue: itemToEdit.name)
-        self._unallocatedQuantity = State(initialValue: itemToEdit.unallocatedQuantity)
+        self._unallocatedQuantity = State(initialValue: itemToEdit.unallocatedInstanceCount)
         self._barcode = State(initialValue: itemToEdit.barcode ?? "")
         self._qrCode  = State(initialValue: itemToEdit.qrCode  ?? "")
         self._price   = State(initialValue: itemToEdit.price.map { String(format: "%.2f", $0) } ?? "")
@@ -192,11 +192,11 @@ struct ItemDetailView: View {
                     Text("\(group.count)").foregroundColor(.green)
                 }
             }
-            if item.unallocatedQuantity > 0 {
+            if item.unallocatedInstanceCount > 0 {
                 HStack {
                     Text("Unallocated")
                     Spacer()
-                    Text("\(item.unallocatedQuantity)").foregroundColor(.orange)
+                    Text("\(item.unallocatedInstanceCount)").foregroundColor(.orange)
                 }
             }
         }
@@ -330,7 +330,7 @@ struct ItemDetailView: View {
 
     @ViewBuilder
     private var unitsSection: some View {
-        if !isEditing && (item.isInBins || item.unallocatedQuantity > 0) {
+        if !isEditing && (item.isInBins || item.unallocatedInstanceCount > 0) {
             Section("Units") {
                 ForEach(
                     item.instancesGroupedByBin.compactMap { entry -> (bin: Bin, instances: [ItemInstance])? in
@@ -694,7 +694,7 @@ struct ItemDetailView: View {
                             } else {
                                 // Reset to original values
                                 name = item.name
-                                unallocatedQuantity = item.unallocatedQuantity
+                                unallocatedQuantity = item.unallocatedInstanceCount
                                 barcode = item.barcode ?? ""
                                 qrCode = item.qrCode ?? ""
                                 price = item.price.map { String(format: "%.2f", $0) } ?? ""
@@ -1078,7 +1078,7 @@ struct ItemDetailView: View {
         // InventoryMutations so the new `instances` shape and the
         // legacy fields update in lockstep.
         let desiredUnallocated = unallocatedQuantity
-        let currentUnallocated = item.unallocatedQuantity
+        let currentUnallocated = item.unallocatedInstanceCount
         let unallocatedDelta = desiredUnallocated - currentUnallocated
         if unallocatedDelta > 0 {
             InventoryMutations.add(count: unallocatedDelta, of: item, to: nil, in: modelContext, dateAdded: dateAdded)
@@ -1089,7 +1089,7 @@ struct ItemDetailView: View {
         if let selectedBin = selectedBin, binQuantity > 0 {
             // Move from unallocated → selected bin (preferred), then
             // top up with fresh instances if not enough unallocated.
-            let unallocatedAvailable = item.unallocatedQuantity
+            let unallocatedAvailable = item.unallocatedInstanceCount
             let toMove = min(binQuantity, unallocatedAvailable)
             let toAdd = binQuantity - toMove
             if toMove > 0 {
