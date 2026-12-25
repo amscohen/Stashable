@@ -98,7 +98,7 @@ struct InventoryListView: View {
         }
 
         if unallocatedOnly {
-            result = result.filter { $0.unallocatedQuantity > 0 }
+            result = result.filter { $0.unallocatedInstanceCount > 0 }
         }
 
         switch sort {
