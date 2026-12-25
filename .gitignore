@@ -26,3 +26,6 @@ Carthage/Build/
 
 # Local app data — runtime SQLite snapshots, not source
 .store-backup/
+
+# Xcode archive exports (timestamped folders next to the project)
+Stashable [0-9][0-9][0-9][0-9]-*/
