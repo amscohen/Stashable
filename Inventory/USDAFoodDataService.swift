@@ -294,11 +294,11 @@ actor USDAFoodDataService {
 
 // MARK: - Wire format
 
-struct SearchResponse: Decodable {
+nonisolated struct SearchResponse: Decodable {
     let foods: [USDABrandedFood]
 }
 
-struct USDABrandedFood: Decodable {
+nonisolated struct USDABrandedFood: Decodable {
     let fdcId: Int
     let description: String
     let brandOwner: String?
@@ -318,7 +318,7 @@ struct USDABrandedFood: Decodable {
     let foodNutrients: [USDANutrient]
 }
 
-struct USDANutrient: Decodable {
+nonisolated struct USDANutrient: Decodable {
     let nutrientId: Int
     let nutrientName: String?
     let value: Double
@@ -327,7 +327,7 @@ struct USDANutrient: Decodable {
 
 // MARK: - Convenience
 
-private extension String {
+private nonisolated extension String {
     /// `nil` when empty after the caller's trimming; keeps optional-chained
     /// fallbacks tidy.
     var nonEmpty: String? { isEmpty ? nil : self }

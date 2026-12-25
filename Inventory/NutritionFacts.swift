@@ -90,7 +90,7 @@ enum ItemMetaMigrator {
     }
 }
 
-struct NutritionFacts: Codable, Equatable {
+nonisolated struct NutritionFacts: Codable, Equatable {
     var servingSize: String?
     var servingsPerContainer: String?
     var calories: Int?
