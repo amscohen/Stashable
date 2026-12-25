@@ -274,15 +274,33 @@ struct PersistenceLoaderTests {
 
         let context = container.mainContext
 
+        // Poll for the file count to settle rather than racing a fixed
+        // sleep: the detached backup task has to clear the debounce AND
+        // get a main-actor slot to write the file. Under contention the
+        // whole chain can exceed any fixed delay.
         context.insert(Item(name: "First"))
         try context.save()
-        try await Task.sleep(nanoseconds: 400_000_000) // wait past debounce
+        let after1 = try await waitForBackupCount(atLeast: 1)
+        #expect(after1 == 1, "Expected 1 backup after first save, got \(after1)")
 
         context.insert(Item(name: "Second"))
         try context.save()
-        try await Task.sleep(nanoseconds: 400_000_000)
+        let after2 = try await waitForBackupCount(atLeast: 2)
+        #expect(after2 == 2, "Expected 2 backups after second save, got \(after2)")
+    }
 
-        let backups = PersistenceLoader.autoBackupFiles()
-        #expect(backups.count == 2, "Expected 2 backups, got \(backups.count)")
+    /// Polls `autoBackupFiles().count` until it reaches `target` or the
+    /// timeout elapses. Returns whatever the count is at exit — the
+    /// caller asserts the exact number, so a timeout is visible as a
+    /// test failure rather than a silent pass.
+    private func waitForBackupCount(atLeast target: Int,
+                                    timeout: TimeInterval = 3) async throws -> Int {
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            let count = PersistenceLoader.autoBackupFiles().count
+            if count >= target { return count }
+            try await Task.sleep(nanoseconds: 50_000_000) // 50ms
+        }
+        return PersistenceLoader.autoBackupFiles().count
     }
 }

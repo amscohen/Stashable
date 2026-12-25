@@ -132,6 +132,8 @@ struct BinListView: View {
                     } label: {
                         Image(systemName: "plus")
                     }
+                    .accessibilityLabel("Add Storage")
+                    .accessibilityIdentifier("add-storage-menu")
                 }
             }
             .navigationTitle("Storage")

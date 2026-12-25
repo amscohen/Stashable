@@ -728,13 +728,15 @@ struct ItemDetailView: View {
                             Button("Edit") {
                                 isEditing = true
                             }
-                            
+
                             Button("Delete Item", role: .destructive) {
                                 showingDeleteAlert = true
                             }
                         } label: {
                             Image(systemName: "ellipsis.circle")
                         }
+                        .accessibilityLabel("Item actions")
+                        .accessibilityIdentifier("item-actions-menu")
                     }
                 }
             }

@@ -145,6 +145,141 @@ final class QuickFlowsUITests: XCTestCase {
         )
     }
 
+    // MARK: - Editor flows
+
+    @MainActor
+    func testEditItemNameViaDetail() throws {
+        let app = launchFreshApp()
+        tapTab(app, "Items")
+
+        // Seed an item through the empty-state entry so the detail view
+        // has something to edit.
+        app.buttons["Add Item Manually"].tap()
+        let nameField = app.textFields["Item Name"]
+        XCTAssertTrue(nameField.waitForExistence(timeout: 5))
+        nameField.tap()
+        let original = "UITest-Edit-\(UUID().uuidString.prefix(6))"
+        nameField.typeText(original)
+        app.buttons["Save"].tap()
+
+        // Drill in and go through the ellipsis → Edit path.
+        let row = app.staticTexts[original]
+        XCTAssertTrue(row.waitForExistence(timeout: 5),
+                      "Seeded item '\(original)' should be in the list")
+        row.tap()
+
+        let actionsMenu = app.buttons["item-actions-menu"]
+        XCTAssertTrue(actionsMenu.waitForExistence(timeout: 5),
+                      "Item detail should expose the actions menu")
+        actionsMenu.tap()
+        app.buttons["Edit"].tap()
+
+        // In edit mode the Name field becomes editable again.
+        let editField = app.textFields["Item Name"]
+        XCTAssertTrue(editField.waitForExistence(timeout: 5))
+        editField.tap()
+        // Clear existing text, then type a new name.
+        if let existing = editField.value as? String, !existing.isEmpty {
+            editField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count))
+        }
+        let renamed = "Renamed-\(UUID().uuidString.prefix(6))"
+        editField.typeText(renamed)
+
+        app.buttons["Save"].tap()
+
+        // Back out to the list and verify the rename stuck.
+        if app.navigationBars.buttons.firstMatch.exists {
+            app.navigationBars.buttons.firstMatch.tap()
+        }
+        XCTAssertTrue(
+            app.staticTexts[renamed].waitForExistence(timeout: 5),
+            "List should show the renamed item '\(renamed)'"
+        )
+        XCTAssertFalse(
+            app.staticTexts[original].waitForExistence(timeout: 2),
+            "Original name '\(original)' should no longer appear"
+        )
+    }
+
+    /// iOS 26 occasionally collapses trailing toolbar items into a
+    /// "More" overflow when a keyboard is up in a sheet. Scoping the
+    /// query to the navbar (and falling back through the overflow)
+    /// handles both renders.
+    @MainActor
+    private func tapSaveInNavBar(_ app: XCUIApplication, title: String? = nil) {
+        let bar: XCUIElement = {
+            if let title { return app.navigationBars[title] }
+            return app.navigationBars.firstMatch
+        }()
+        let direct = bar.buttons["Save"]
+        if direct.waitForExistence(timeout: 2), direct.isHittable {
+            direct.tap()
+            return
+        }
+        let overflow = bar.buttons["More"]
+        if overflow.waitForExistence(timeout: 2) {
+            overflow.tap()
+            app.buttons["Save"].tap()
+            return
+        }
+        // Last-resort global match — fails the test visibly if missing.
+        XCTAssertTrue(app.buttons["Save"].waitForExistence(timeout: 2),
+                      "Could not find a Save button in nav bar or overflow")
+        app.buttons["Save"].tap()
+    }
+
+    @MainActor
+    func testCreateAndRenameBin() throws {
+        let app = launchFreshApp()
+        tapTab(app, "Storage")
+
+        let addMenu = app.buttons["add-storage-menu"]
+        XCTAssertTrue(addMenu.waitForExistence(timeout: 5),
+                      "Storage toolbar should expose the add-storage menu")
+        addMenu.tap()
+
+        // Menu contents include one entry per StorageKind; "Add Bin" is
+        // the common path.
+        let addBin = app.buttons["Add Bin"]
+        XCTAssertTrue(addBin.waitForExistence(timeout: 3),
+                      "Add-storage menu should include 'Add Bin'")
+        addBin.tap()
+
+        let nameField = app.textFields["Bin Name"]
+        XCTAssertTrue(nameField.waitForExistence(timeout: 5),
+                      "New-bin form should present a 'Bin Name' field")
+        nameField.tap()
+        let original = "UITest-Bin-\(UUID().uuidString.prefix(6))"
+        nameField.typeText(original)
+        tapSaveInNavBar(app, title: "New Bin")
+
+        // Verify it landed in the list, then drill in to rename.
+        let row = app.staticTexts[original]
+        XCTAssertTrue(row.waitForExistence(timeout: 5),
+                      "New bin '\(original)' should appear in the Storage list")
+        row.tap()
+
+        let editField = app.textFields["Bin Name"]
+        XCTAssertTrue(editField.waitForExistence(timeout: 5),
+                      "Bin detail should be editable")
+        editField.tap()
+        if let existing = editField.value as? String, !existing.isEmpty {
+            editField.typeText(String(repeating: XCUIKeyboardKey.delete.rawValue, count: existing.count))
+        }
+        let renamed = "Renamed-Bin-\(UUID().uuidString.prefix(6))"
+        editField.typeText(renamed)
+        tapSaveInNavBar(app, title: "Edit Bin")
+
+        // Back to the Storage list; rename should be visible.
+        if app.navigationBars.buttons.firstMatch.exists {
+            app.navigationBars.buttons.firstMatch.tap()
+        }
+        XCTAssertTrue(
+            app.staticTexts[renamed].waitForExistence(timeout: 5),
+            "Storage list should show the renamed bin '\(renamed)'"
+        )
+    }
+
     // MARK: - Tab persistence
 
     @MainActor
