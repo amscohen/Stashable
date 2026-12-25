@@ -75,7 +75,7 @@ struct ItemDetailView: View {
     @State private var showingCamera = false
     @State private var showingLocationCamera = false
     @State private var showingStorageManager = false
-    @State private var scannedBarcode: String?
+    @State private var showingBarcodeScanner = false
     @State private var showingDeleteAlert = false
     @State private var showingZeroQuantityAlert = false
     @State private var showingNutritionEditor = false
@@ -573,7 +573,17 @@ struct ItemDetailView: View {
             TextField("Factory Barcode", text: $barcode)
                 .disabled(true)
                 .foregroundStyle(.secondary)
-            BarcodeScannerWrapper(scannedCode: $scannedBarcode)
+            Button("Scan Barcode") { showingBarcodeScanner = true }
+                .buttonStyle(.borderedProminent)
+        }
+        .fullScreenCover(isPresented: $showingBarcodeScanner) {
+            BarcodeScannerFullView(
+                onBarcodeScanned: { code in
+                    barcode = code
+                    showingBarcodeScanner = false
+                },
+                onCancel: { showingBarcodeScanner = false }
+            )
         }
 
         TextField("QR Code", text: $qrCode)
@@ -727,12 +737,6 @@ struct ItemDetailView: View {
                         }
                     }
                 }
-            }
-        }
-        .onChange(of: scannedBarcode) { _, newValue in
-            if let newValue {
-                barcode = newValue
-                scannedBarcode = nil
             }
         }
         .onChange(of: selectedBin) { _, newBin in

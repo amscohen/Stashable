@@ -67,7 +67,7 @@ struct BinDetailView: View {
             PhotoPicker(selectedPhotos: $tempPhotoArray, maxSelectionCount: 1)
         }
         .sheet(isPresented: $showingCameraPicker) {
-            SafeCameraView(selectedPhoto: $locationPhoto)
+            CameraView(selectedPhoto: $locationPhoto)
         }
         .sheet(isPresented: $showingParentPicker) {
             ContainerPickerView(selected: $parent, excluded: bin)

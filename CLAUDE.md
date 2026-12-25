@@ -57,9 +57,12 @@ Cross-view navigation (e.g., tapping a barcode scan result to open an item) uses
 - **`BarcodeGenerator`** (singleton) — generates unique barcodes (timestamp-based), validates strings, renders `CIImage` for Code 128 / QR / Aztec / PDF417 formats
 - **`ObjectRecognitionService`** (`@MainActor @ObservableObject`) — Vision framework wrapper for OCR and object recognition; maps recognized objects to inventory categories
 
-### Camera
+### Camera and barcode scanning
 
-Multiple camera view implementations exist (`SafeCameraView`, `RobustCameraView`, `CameraView`, `DirectCameraView`). `SafeCameraView` is the primary one used in production views; the others are experimental/fallback variants.
+One implementation each — do NOT add alternates:
+
+- **Photo capture:** `CameraView` (SwiftUI + AVCaptureSession, with flash toggle, cancel, permission handling, and high-res capture via `maxPhotoDimensions`). Used from `BinDetailView` and `QuickAddItemView`.
+- **Barcode/QR scanning:** `BarcodeScannerFullView` (AVFoundation). All call sites (`QuickAddItemView`, `ItemDetailView`, `QuantityAdjustmentView`, `BinListView`, `BarcodeManagementView`, `ItemInstanceDetailView`) go through it.
 
 ## Key Constraints
 

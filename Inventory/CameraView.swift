@@ -7,127 +7,235 @@
 
 import SwiftUI
 import AVFoundation
+import Combine
 
-struct SimpleCameraPicker: UIViewControllerRepresentable {
+/// A modern camera implementation using AVCaptureSession directly
+struct CameraView: View {
     @Binding var selectedPhoto: Data?
     @Environment(\.dismiss) private var dismiss
-    @State private var flashMode: AVCaptureDevice.FlashMode = .auto
     
-    func makeUIViewController(context: Context) -> FlashCameraViewController {
-        let controller = FlashCameraViewController()
-        controller.selectedPhoto = $selectedPhoto
-        controller.onDismiss = { dismiss() }
-        controller.flashMode = flashMode
-        return controller
-    }
+    @StateObject private var cameraManager = CameraManager()
+    @State private var showingPermissionAlert = false
     
-    func updateUIViewController(_ uiViewController: FlashCameraViewController, context: Context) {
-        uiViewController.flashMode = flashMode
-    }
-    
-    func makeCoordinator() -> Coordinator {
-        Coordinator(self)
-    }
-    
-    class Coordinator: NSObject {
-        let parent: SimpleCameraPicker
-        
-        init(_ parent: SimpleCameraPicker) {
-            self.parent = parent
+    var body: some View {
+        NavigationView {
+            ZStack {
+                // Camera preview
+                CameraPreview(session: cameraManager.session)
+                    .ignoresSafeArea()
+                
+                // Camera UI overlay
+                VStack {
+                    Spacer()
+                    
+                    HStack {
+                        // Cancel button
+                        Button("Cancel") {
+                            dismiss()
+                        }
+                        .foregroundColor(.white)
+                        .padding()
+                        .background(Color.black.opacity(0.6))
+                        .cornerRadius(8)
+                        
+                        Spacer()
+                        
+                        // Capture button
+                        Button(action: {
+                            cameraManager.capturePhoto { imageData in
+                                if let data = imageData {
+                                    selectedPhoto = data
+                                    dismiss()
+                                }
+                            }
+                        }) {
+                            Circle()
+                                .fill(Color.white)
+                                .frame(width: 70, height: 70)
+                                .overlay(
+                                    Circle()
+                                        .stroke(Color.black, lineWidth: 2)
+                                        .frame(width: 60, height: 60)
+                                )
+                        }
+                        .disabled(!cameraManager.isReady)
+                        
+                        Spacer()
+                        
+                        // Flash mode control
+                        Button(action: {
+                            cameraManager.toggleFlash()
+                        }) {
+                            VStack(spacing: 4) {
+                                Image(systemName: cameraManager.flashModeIcon)
+                                    .foregroundColor(.white)
+                                    .font(.title2)
+                                Text(cameraManager.flashModeText)
+                                    .foregroundColor(.white)
+                                    .font(.caption)
+                                    .fontWeight(.medium)
+                            }
+                        }
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 8)
+                        .background(Color.black.opacity(0.6))
+                        .cornerRadius(8)
+                    }
+                    .padding(.horizontal, 20)
+                    .padding(.bottom, 30)
+                }
+                
+                // Permission denied overlay
+                if cameraManager.showingPermissionDenied {
+                    Color.black.ignoresSafeArea()
+                    
+                    VStack(spacing: 20) {
+                        Image(systemName: "camera.slash")
+                            .font(.system(size: 60))
+                            .foregroundColor(.white)
+                        
+                        Text("Camera Access Required")
+                            .font(.title)
+                            .foregroundColor(.white)
+                        
+                        Text("Please enable camera access in Settings to take photos.")
+                            .multilineTextAlignment(.center)
+                            .foregroundColor(.gray)
+                        
+                        Button("Open Settings") {
+                            if let settingsUrl = URL(string: UIApplication.openSettingsURLString) {
+                                UIApplication.shared.open(settingsUrl)
+                            }
+                        }
+                        .foregroundColor(.blue)
+                        .padding()
+                        .background(Color.white)
+                        .cornerRadius(8)
+                    }
+                    .padding()
+                }
+            }
+            .navigationBarHidden(true)
+        }
+        .navigationViewStyle(StackNavigationViewStyle())
+        .onAppear {
+            cameraManager.checkPermissions()
+        }
+        .onDisappear {
+            cameraManager.stopSession()
         }
     }
 }
 
-// MARK: - Shared Flash Camera Controller
-
-// Custom UIViewController that supports flash controls
-class FlashCameraViewController: UIViewController, UIImagePickerControllerDelegate, UINavigationControllerDelegate {
-    var selectedPhoto: Binding<Data?>?
-    var onDismiss: (() -> Void)?
-    var flashMode: AVCaptureDevice.FlashMode = .auto {
-        didSet {
-            updateFlashButton()
-            updateCameraFlashMode()
+// MARK: - Camera Manager
+@MainActor
+class CameraManager: NSObject, ObservableObject {
+    @Published var isReady = false
+    @Published var showingPermissionDenied = false
+    @Published var flashMode: AVCaptureDevice.FlashMode = .auto
+    
+    let session = AVCaptureSession()
+    private var photoOutput = AVCapturePhotoOutput()
+    private var videoDevice: AVCaptureDevice?
+    private var photoCompletion: ((Data?) -> Void)?
+    
+    var flashModeIcon: String {
+        switch flashMode {
+        case .auto:
+            return "bolt.badge.a"
+        case .on:
+            return "bolt.fill"
+        case .off:
+            return "bolt.slash"
+        @unknown default:
+            return "bolt.slash"
         }
     }
     
-    private var imagePicker: UIImagePickerController!
-    private var flashButton: UIButton!
-    private var flashModeLabel: UILabel!
+    var flashModeText: String {
+        switch flashMode {
+        case .auto:
+            return "Auto"
+        case .on:
+            return "On"
+        case .off:
+            return "Off"
+        @unknown default:
+            return "Off"
+        }
+    }
     
-    override func viewDidLoad() {
-        super.viewDidLoad()
-        setupCamera()
-        setupFlashControls()
+    func checkPermissions() {
+        switch AVCaptureDevice.authorizationStatus(for: .video) {
+        case .authorized:
+            setupCamera()
+        case .notDetermined:
+            AVCaptureDevice.requestAccess(for: .video) { granted in
+                DispatchQueue.main.async {
+                    if granted {
+                        self.setupCamera()
+                    } else {
+                        self.showingPermissionDenied = true
+                    }
+                }
+            }
+        default:
+            showingPermissionDenied = true
+        }
     }
     
     private func setupCamera() {
-        imagePicker = UIImagePickerController()
-        imagePicker.sourceType = .camera
-        imagePicker.allowsEditing = false
-        imagePicker.delegate = self
-        updateCameraFlashMode()
+        guard !session.isRunning else { return }
         
-        addChild(imagePicker)
-        view.addSubview(imagePicker.view)
-        imagePicker.view.frame = view.bounds
-        imagePicker.didMove(toParent: self)
-    }
-    
-    private func updateCameraFlashMode() {
-        if let picker = imagePicker {
-            picker.cameraFlashMode = UIImagePickerController.CameraFlashMode(rawValue: flashMode.rawValue) ?? .auto
+        session.beginConfiguration()
+        
+        // Add video input
+        guard let videoDevice = AVCaptureDevice.default(.builtInWideAngleCamera, for: .video, position: .back),
+              let videoInput = try? AVCaptureDeviceInput(device: videoDevice) else {
+            session.commitConfiguration()
+            return
+        }
+        
+        self.videoDevice = videoDevice
+        
+        if session.canAddInput(videoInput) {
+            session.addInput(videoInput)
+        }
+        
+        // Add photo output
+        if session.canAddOutput(photoOutput) {
+            session.addOutput(photoOutput)
+            // `isHighResolutionCaptureEnabled` was deprecated in iOS 16 in
+            // favor of `maxPhotoDimensions`. Opt into the largest dimensions
+            // the active format supports (last entry is the highest-res).
+            if let maxDimensions = videoDevice.activeFormat.supportedMaxPhotoDimensions.last {
+                photoOutput.maxPhotoDimensions = maxDimensions
+            }
+        }
+        
+        session.commitConfiguration()
+        
+        // Start session on background queue
+        Task {
+            session.startRunning()
+            await MainActor.run {
+                self.isReady = true
+            }
         }
     }
     
-    private func setupFlashControls() {
-        // Create container view for flash controls
-        let flashContainer = UIView()
-        flashContainer.backgroundColor = UIColor.black.withAlphaComponent(0.6)
-        flashContainer.layer.cornerRadius = 8
-        flashContainer.translatesAutoresizingMaskIntoConstraints = false
+    func capturePhoto(completion: @escaping (Data?) -> Void) {
+        guard isReady else { return }
         
-        // Flash button
-        flashButton = UIButton(type: .system)
-        flashButton.tintColor = .white
-        flashButton.addTarget(self, action: #selector(toggleFlash), for: .touchUpInside)
-        flashButton.translatesAutoresizingMaskIntoConstraints = false
+        self.photoCompletion = completion
         
-        // Flash mode label
-        flashModeLabel = UILabel()
-        flashModeLabel.textColor = .white
-        flashModeLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        flashModeLabel.textAlignment = .center
-        flashModeLabel.translatesAutoresizingMaskIntoConstraints = false
+        let settings = AVCapturePhotoSettings()
+        settings.flashMode = flashMode
         
-        flashContainer.addSubview(flashButton)
-        flashContainer.addSubview(flashModeLabel)
-        view.addSubview(flashContainer)
-        
-        NSLayoutConstraint.activate([
-            // Container constraints
-            flashContainer.topAnchor.constraint(equalTo: view.safeAreaLayoutGuide.topAnchor, constant: 20),
-            flashContainer.trailingAnchor.constraint(equalTo: view.safeAreaLayoutGuide.trailingAnchor, constant: -20),
-            flashContainer.widthAnchor.constraint(equalToConstant: 60),
-            flashContainer.heightAnchor.constraint(equalToConstant: 60),
-            
-            // Button constraints
-            flashButton.topAnchor.constraint(equalTo: flashContainer.topAnchor, constant: 8),
-            flashButton.centerXAnchor.constraint(equalTo: flashContainer.centerXAnchor),
-            flashButton.widthAnchor.constraint(equalToConstant: 24),
-            flashButton.heightAnchor.constraint(equalToConstant: 24),
-            
-            // Label constraints
-            flashModeLabel.topAnchor.constraint(equalTo: flashButton.bottomAnchor, constant: 2),
-            flashModeLabel.leadingAnchor.constraint(equalTo: flashContainer.leadingAnchor, constant: 4),
-            flashModeLabel.trailingAnchor.constraint(equalTo: flashContainer.trailingAnchor, constant: -4),
-            flashModeLabel.bottomAnchor.constraint(equalTo: flashContainer.bottomAnchor, constant: -4)
-        ])
-        
-        updateFlashButton()
+        photoOutput.capturePhoto(with: settings, delegate: self)
     }
     
-    @objc private func toggleFlash() {
+    func toggleFlash() {
         switch flashMode {
         case .off:
             flashMode = .auto
@@ -140,38 +248,61 @@ class FlashCameraViewController: UIViewController, UIImagePickerControllerDelega
         }
     }
     
-    private func updateFlashButton() {
-        guard flashButton != nil, flashModeLabel != nil else { return }
-        let (iconName, text) = flashModeInfo(for: flashMode)
-        flashButton.setImage(UIImage(systemName: iconName), for: .normal)
-        flashModeLabel.text = text
-    }
-    
-    private func flashModeInfo(for mode: AVCaptureDevice.FlashMode) -> (String, String) {
-        switch mode {
-        case .auto:
-            return ("bolt.badge.a", "Auto")
-        case .on:
-            return ("bolt.fill", "On")
-        case .off:
-            return ("bolt.slash", "Off")
-        @unknown default:
-            return ("bolt.slash", "Off")
+    func stopSession() {
+        if session.isRunning {
+            session.stopRunning()
         }
-    }
-    
-    // MARK: - UIImagePickerControllerDelegate
-    
-    func imagePickerController(_ picker: UIImagePickerController, didFinishPickingMediaWithInfo info: [UIImagePickerController.InfoKey: Any]) {
-        if let uiImage = info[.originalImage] as? UIImage,
-           let imageData = uiImage.jpegData(compressionQuality: 0.8) {
-            selectedPhoto?.wrappedValue = imageData
-        }
-        onDismiss?()
-    }
-    
-    func imagePickerControllerDidCancel(_ picker: UIImagePickerController) {
-        onDismiss?()
     }
 }
 
+// MARK: - Photo Capture Delegate
+extension CameraManager: AVCapturePhotoCaptureDelegate {
+    nonisolated func photoOutput(_ output: AVCapturePhotoOutput, didFinishProcessingPhoto photo: AVCapturePhoto, error: Error?) {
+        
+        Task { @MainActor in
+            if let error = error {
+                print("Photo capture error: \(error.localizedDescription)")
+                photoCompletion?(nil)
+                return
+            }
+            
+            guard let imageData = photo.fileDataRepresentation() else {
+                print("Failed to get image data")
+                photoCompletion?(nil)
+                return
+            }
+            
+            photoCompletion?(imageData)
+            photoCompletion = nil
+        }
+    }
+}
+
+// MARK: - Camera Preview
+struct CameraPreview: UIViewRepresentable {
+    let session: AVCaptureSession
+    
+    func makeUIView(context: Context) -> UIView {
+        // Frame is immaterial here — SwiftUI's layout system (and
+        // `updateUIView` below) resizes the view to its container. Using
+        // `.zero` avoids the `UIScreen.main` deprecation in iOS 26.
+        let view = UIView(frame: .zero)
+
+        let previewLayer = AVCaptureVideoPreviewLayer(session: session)
+        previewLayer.frame = view.bounds
+        previewLayer.videoGravity = .resizeAspectFill
+        view.layer.addSublayer(previewLayer)
+
+        return view
+    }
+    
+    func updateUIView(_ uiView: UIView, context: Context) {
+        if let previewLayer = uiView.layer.sublayers?.first as? AVCaptureVideoPreviewLayer {
+            previewLayer.frame = uiView.bounds
+        }
+    }
+}
+
+#Preview {
+    CameraView(selectedPhoto: .constant(nil))
+}

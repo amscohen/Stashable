@@ -170,7 +170,7 @@ struct QuickAddItemView: View {
             }
         }
         .sheet(isPresented: $showingCamera) {
-            DirectImagePicker(selectedPhoto: Binding(
+            CameraView(selectedPhoto: Binding(
                 get: { imageData },
                 set: { newData in
                     if let data = newData {
@@ -1426,37 +1426,6 @@ struct DuplicateItemRow: View {
             .background(match.confidence.tint.opacity(0.2))
             .foregroundColor(match.confidence.tint)
             .clipShape(Capsule())
-    }
-}
-
-// MARK: - Direct Camera Implementation
-struct DirectImagePicker: UIViewControllerRepresentable {
-    @Binding var selectedPhoto: Data?
-    @Environment(\.dismiss) private var dismiss
-    @State private var flashMode: AVCaptureDevice.FlashMode = .auto
-    
-    func makeUIViewController(context: Context) -> FlashCameraViewController {
-        let controller = FlashCameraViewController()
-        controller.selectedPhoto = $selectedPhoto
-        controller.onDismiss = { dismiss() }
-        controller.flashMode = flashMode
-        return controller
-    }
-    
-    func updateUIViewController(_ uiViewController: FlashCameraViewController, context: Context) {
-        uiViewController.flashMode = flashMode
-    }
-    
-    func makeCoordinator() -> Coordinator {
-        Coordinator(self)
-    }
-    
-    class Coordinator: NSObject {
-        let parent: DirectImagePicker
-        
-        init(_ parent: DirectImagePicker) {
-            self.parent = parent
-        }
     }
 }
 
