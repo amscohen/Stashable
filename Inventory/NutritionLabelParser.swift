@@ -123,10 +123,21 @@ struct NutritionLabelParser {
         if panelTerms.contains(normalized) { return true }
 
         // Handle cases like "Total Fat 0g" where the OCR returned the
-        // label and value as one string — still a panel term.
+        // label and value as one string — still a panel term. For
+        // single-word panel terms we only match when the rest of the
+        // string looks like a measurement, so product names like
+        // "Protein Bar" or "Vitamin Water" aren't incorrectly flagged.
         for term in panelTerms {
-            if normalized.hasPrefix(term + " ") || normalized.hasSuffix(" " + term) {
-                return true
+            if term.contains(" ") {
+                if normalized.hasPrefix(term + " ") || normalized.hasSuffix(" " + term) {
+                    return true
+                }
+            } else {
+                let escaped = NSRegularExpression.escapedPattern(for: term)
+                if normalized.range(of: "^\(escaped)\\s+\\d", options: .regularExpression) != nil
+                    || normalized.range(of: "\\s\(escaped)$", options: .regularExpression) != nil {
+                    return true
+                }
             }
         }
 
@@ -171,7 +182,11 @@ struct NutritionLabelParser {
     /// some labels) but NOT a newline, so we never bleed into an
     /// unrelated row.
     private enum P {
-        static let calories    = compile(#"\bcalories\b[^\d\n]*(\d+)"#)
+        // Negative lookahead keeps "Calories from Fat 90" from being
+        // mistaken for the main calories row. The line-by-line fallback
+        // also filters "from fat" but only fires when the primary regex
+        // missed, so the exclusion has to live here too.
+        static let calories    = compile(#"\bcalories\b(?!\s+from\s+fat)[^\d\n]*(\d+)"#)
         static let totalFat    = compile(#"total\s+fat[^\d\n]*(\d+(?:\.\d+)?)\s*g"#)
         static let saturated   = compile(#"sat(?:urated|\.)\s+fat[^\d\n]*(\d+(?:\.\d+)?)\s*g"#)
         static let trans       = compile(#"trans\s+fat[^\d\n]*(\d+(?:\.\d+)?)\s*g"#)
