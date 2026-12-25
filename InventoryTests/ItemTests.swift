@@ -99,6 +99,60 @@ struct ItemTests {
         #expect(item.quantityInBins == 4)
     }
 
+    @Test("activeBins lists each distinct bin exactly once, sorted by name")
+    func itemActiveBins() async throws {
+        let container = try TestUtilities.makeContainer()
+        let context = container.mainContext
+
+        let item = Item(name: "activeBins Test")
+        let binA = Bin(name: "Alpha")
+        let binB = Bin(name: "Bravo")
+        let binC = Bin(name: "Charlie")
+        context.insert(item)
+        context.insert(binA)
+        context.insert(binB)
+        context.insert(binC)
+
+        #expect(item.activeBins.isEmpty)
+
+        InventoryMutations.add(count: 2, of: item, to: binC, in: context)
+        InventoryMutations.add(count: 3, of: item, to: binA, in: context)
+        InventoryMutations.add(count: 1, of: item, to: binA, in: context)
+        InventoryMutations.add(count: 1, of: item, to: nil, in: context)
+
+        let names = item.activeBins.map(\.name)
+        #expect(names == ["Alpha", "Charlie"])
+    }
+
+    @Test("activeCount(in:) counts active instances per bin, ignores consumed")
+    func itemActiveCountInBin() async throws {
+        let container = try TestUtilities.makeContainer()
+        let context = container.mainContext
+
+        let item = Item(name: "activeCount Test")
+        let binA = Bin(name: "A")
+        let binB = Bin(name: "B")
+        context.insert(item)
+        context.insert(binA)
+        context.insert(binB)
+
+        #expect(item.activeCount(in: binA) == 0)
+
+        InventoryMutations.add(count: 3, of: item, to: binA, in: context)
+        InventoryMutations.add(count: 2, of: item, to: binB, in: context)
+
+        #expect(item.activeCount(in: binA) == 3)
+        #expect(item.activeCount(in: binB) == 2)
+
+        // Consume one from binA — active count drops, consumed doesn't leak.
+        if let victim = item.activeInstances.first(where: { $0.bin?.persistentModelID == binA.persistentModelID }) {
+            InventoryMutations.consume(victim, in: context)
+        }
+
+        #expect(item.activeCount(in: binA) == 2)
+        #expect(item.activeCount(in: binB) == 2)
+    }
+
     @Test("Item photo management")
     func itemPhotoManagement() async throws {
         let item = Item(name: "Photo Test")

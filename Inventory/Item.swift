@@ -175,6 +175,30 @@ class Item {
         return seen.count
     }
 
+    /// Distinct bins housing at least one active instance of this item.
+    /// Replaces iterating `binStorages` in V7-prep view code — reads the
+    /// instance graph directly instead of the legacy join. Sorted by
+    /// bin name for stable UI.
+    var activeBins: [Bin] {
+        var seen = Set<PersistentIdentifier>()
+        var result: [Bin] = []
+        for inst in activeInstances {
+            guard let bin = inst.bin else { continue }
+            if seen.insert(bin.persistentModelID).inserted {
+                result.append(bin)
+            }
+        }
+        return result.sorted { $0.name < $1.name }
+    }
+
+    /// Count of active instances of this item sitting in the given bin.
+    /// The per-bin equivalent of `unallocatedInstanceCount`. Prefer this
+    /// to `binStorages.first(where:)?.quantityInBin` in new code.
+    func activeCount(in bin: Bin) -> Int {
+        let id = bin.persistentModelID
+        return activeInstances.lazy.filter { $0.bin?.persistentModelID == id }.count
+    }
+
     /// Active instances grouped by bin for the UI row layout. nil bin =
     /// unallocated section. Consumed instances are excluded — they
     /// never appear in active-inventory views. Order: bins by name,
