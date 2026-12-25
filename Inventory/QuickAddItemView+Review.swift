@@ -23,7 +23,7 @@ extension QuickAddItemView {
     /// when idle so it doesn't add noise to the review form.
     @ViewBuilder
     var usdaStatusBanner: some View {
-        switch usdaStatus {
+        switch controller.usdaStatus {
         case .idle:
             EmptyView()
         case .looking:
@@ -45,13 +45,13 @@ extension QuickAddItemView {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                     }
-                    if !usdaCategoryTags.isEmpty {
+                    if !controller.usdaCategoryTags.isEmpty {
                         VStack(alignment: .leading, spacing: 6) {
                             Text("Will tag as:")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)
                             HStack(spacing: 6) {
-                                ForEach(usdaCategoryTags) { tag in
+                                ForEach(controller.usdaCategoryTags) { tag in
                                     TagPill(tag: tag)
                                 }
                             }
@@ -82,8 +82,8 @@ extension QuickAddItemView {
                         Text(message)
                             .font(.footnote)
                         Button("Retry USDA lookup") {
-                            if let upc = upcFromBarcode(barcode) {
-                                lastLookedUpUPC = nil
+                            if let upc = controller.upcFromBarcode(controller.barcode) {
+                                controller.lastLookedUpUPC = nil
                                 Task { await lookupUSDA(for: upc) }
                             }
                         }
@@ -96,70 +96,65 @@ extension QuickAddItemView {
 
     @ViewBuilder
     var reviewView: some View {
+        @Bindable var controller = controller
         Form {
-            // QR routing — show whenever we got here via a scan
-            // (either the QR scanner or the general barcode scanner)
-            // so the user can decide whether the code identifies a
-            // new SKU or a new instance of an existing one.
-            if enteredViaBarcodeScan && !scannedCodeForRouting.isEmpty {
+            if controller.enteredViaBarcodeScan && !controller.scannedCodeForRouting.isEmpty {
                 qrTargetSection
             }
 
-            if qrTarget == .existingInstance && !scannedCodeForRouting.isEmpty {
+            if controller.qrTarget == .existingInstance && !controller.scannedCodeForRouting.isEmpty {
                 existingInstanceReviewBody
             } else {
                 newItemReviewBody
             }
         }
         .sheet(isPresented: $showingBinPicker) {
-            BinPickerView(selectedBin: $selectedBin, isPresented: $showingBinPicker)
+            BinPickerView(selectedBin: $controller.selectedBin, isPresented: $showingBinPicker)
         }
         .sheet(isPresented: $showingExistingItemPicker) {
             ExistingItemPickerSheet(
                 items: Array(existingItems),
-                selected: $chosenExistingItem
+                selected: $controller.chosenExistingItem
             )
         }
         .fullScreenCover(isPresented: $showingContainerScanner) {
             BarcodeScannerFullView(
                 onBarcodeScanned: { code in
-                    handleScannedContainer(code)
+                    controller.handleScannedContainer(code,
+                                                      existingItems: Array(existingItems),
+                                                      availableBins: Array(availableBins))
                     showingContainerScanner = false
                 },
                 onCancel: { showingContainerScanner = false }
             )
         }
         .alert("Container Scan", isPresented: Binding(
-            get: { containerScanMessage != nil },
-            set: { if !$0 { containerScanMessage = nil } }
+            get: { controller.containerScanMessage != nil },
+            set: { if !$0 { controller.containerScanMessage = nil } }
         )) {
-            Button("OK", role: .cancel) { containerScanMessage = nil }
+            Button("OK", role: .cancel) { controller.containerScanMessage = nil }
         } message: {
-            Text(containerScanMessage ?? "")
+            Text(controller.containerScanMessage ?? "")
         }
     }
 
-    /// Top-of-review picker letting the user say whether the scanned
-    /// QR is for a brand-new item or for a new instance of an item
-    /// they already have. The latter is the recovery path after a
-    /// data-loss event — printed labels survive on shelves even if
-    /// the database doesn't.
     @ViewBuilder
     var qrTargetSection: some View {
+        @Bindable var controller = controller
         Section {
-            Picker("This QR is a…", selection: $qrTarget) {
-                ForEach(QRTarget.allCases) { target in
+            Picker("This QR is a…", selection: $controller.qrTarget) {
+                ForEach(QuickAddQRTarget.allCases) { target in
                     Text(target.rawValue).tag(target)
                 }
             }
             .pickerStyle(.segmented)
 
-            if qrTarget == .existingInstance {
+            if controller.qrTarget == .existingInstance {
                 Button {
                     showingExistingItemPicker = true
                 } label: {
                     HStack {
-                        if let item = chosenExistingItem {
+                        if let item = controller.chosenExistingItem {
                             if let data = item.thumbnailPhoto, let img = UIImage(data: data) {
                                 Image(uiImage: img)
                                     .resizable()
@@ -188,26 +183,24 @@ extension QuickAddItemView {
         } header: {
             Text("Scanned Code")
         } footer: {
-            Text(scannedCodeForRouting)
+            Text(controller.scannedCodeForRouting)
                 .font(.system(.caption, design: .monospaced))
                 .foregroundStyle(.secondary)
         }
     }
 
-    /// Compact review for the "instance of existing item" path. The
-    /// existing item already has name / nutrition / photos — we only
-    /// need bin placement and optional per-instance notes.
     @ViewBuilder
     var existingInstanceReviewBody: some View {
+        @Bindable var controller = controller
         Section("Storage") {
             HStack {
                 Text("Storage")
                 Spacer()
-                if let bin = selectedBin {
+                if let bin = controller.selectedBin {
                     Button(bin.name) { showingBinPicker = true }
                         .foregroundColor(.blue)
                     Button {
-                        selectedBin = nil
+                        controller.selectedBin = nil
                     } label: {
                         Image(systemName: "xmark.circle.fill")
                             .foregroundColor(.secondary)
@@ -228,22 +221,22 @@ extension QuickAddItemView {
         Section("Date") {
             DatePicker(
                 "Date Added",
-                selection: $dateAdded,
+                selection: $controller.dateAdded,
                 displayedComponents: .date
             )
         }
 
         Section("Notes (this unit)") {
-            TextField("Optional", text: $notes, axis: .vertical)
+            TextField("Optional", text: $controller.notes, axis: .vertical)
                 .lineLimit(2...4)
         }
     }
 
-    /// The original review body — for new items / non-QR-scan flows.
     @ViewBuilder
     var newItemReviewBody: some View {
+        @Bindable var controller = controller
         Group {
-            if !enteredViaBarcodeScan {
+            if !controller.enteredViaBarcodeScan {
                 Section("Photo") {
                     if let image = capturedImage {
                         HStack {
@@ -267,8 +260,8 @@ extension QuickAddItemView {
             usdaStatusBanner
 
             Section("Item Details") {
-                TextField("Item Name", text: $itemName)
-                    .onChange(of: itemName) { oldValue, newValue in
+                TextField("Item Name", text: $controller.itemName)
+                    .onChange(of: controller.itemName) { _, newValue in
                         updateContextualTagSuggestions(for: newValue)
                     }
 
@@ -283,7 +276,7 @@ extension QuickAddItemView {
                         ], spacing: 8) {
                             ForEach(suggestedNames, id: \.self) { suggestion in
                                 Button(suggestion) {
-                                    itemName = suggestion
+                                    controller.itemName = suggestion
                                 }
                                 .buttonStyle(.bordered)
                                 .font(.caption)
@@ -292,13 +285,13 @@ extension QuickAddItemView {
                     }
                 }
 
-                Stepper("Quantity: \(quantity)", value: $quantity, in: 1...Int.max)
+                Stepper("Quantity: \(controller.quantity)", value: $controller.quantity, in: 1...Int.max)
 
                 DatePicker("Date Added",
-                           selection: $dateAdded,
+                           selection: $controller.dateAdded,
                            displayedComponents: .date)
 
-                TextField("Notes (Optional)", text: $notes, axis: .vertical)
+                TextField("Notes (Optional)", text: $controller.notes, axis: .vertical)
                     .lineLimit(2...4)
 
                 if !detectedBarcodes.isEmpty {
@@ -309,14 +302,14 @@ extension QuickAddItemView {
 
                         ForEach(detectedBarcodes, id: \.self) { code in
                             Button(action: {
-                                barcode = code
+                                controller.barcode = code
                             }) {
                                 HStack {
                                     Image(systemName: "barcode")
                                     Text(code)
                                         .font(.monospaced(.caption)())
                                     Spacer()
-                                    if barcode == code {
+                                    if controller.barcode == code {
                                         Image(systemName: "checkmark")
                                             .foregroundColor(.green)
                                     }
@@ -326,17 +319,17 @@ extension QuickAddItemView {
                             .buttonStyle(.plain)
                         }
                     }
-                } else if !barcode.isEmpty {
-                    TextField("Barcode", text: $barcode)
+                } else if !controller.barcode.isEmpty {
+                    TextField("Barcode", text: $controller.barcode)
                         .font(.monospaced(.body)())
                 }
 
-                if !scannedQRCodeValue.isEmpty {
+                if !controller.scannedQRCodeValue.isEmpty {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("QR Code:")
                             .font(.caption)
                             .foregroundColor(.secondary)
-                        Text(scannedQRCodeValue)
+                        Text(controller.scannedQRCodeValue)
                             .font(.monospaced(.caption)())
                             .foregroundColor(.secondary)
                             .lineLimit(2)
@@ -346,7 +339,7 @@ extension QuickAddItemView {
                 HStack {
                     Text("Price")
                     Spacer()
-                    TextField("e.g. 9.99", text: $itemPrice)
+                    TextField("e.g. 9.99", text: $controller.itemPrice)
                         .keyboardType(.decimalPad)
                         .multilineTextAlignment(.trailing)
                         .frame(maxWidth: 120)
@@ -355,13 +348,13 @@ extension QuickAddItemView {
                 HStack {
                     Text("Weight")
                     Spacer()
-                    TextField("e.g. 500g", text: $itemWeight)
+                    TextField("e.g. 500g", text: $controller.itemWeight)
                         .multilineTextAlignment(.trailing)
                         .frame(maxWidth: 120)
                 }
             }
 
-            if let facts = detectedNutritionFacts {
+            if let facts = controller.detectedNutritionFacts {
                 Section("Nutrition Facts") {
                     NutritionFactsView(facts: facts)
                 }
@@ -371,12 +364,12 @@ extension QuickAddItemView {
                 HStack {
                     Text("Storage")
                     Spacer()
-                    if let bin = selectedBin {
+                    if let bin = controller.selectedBin {
                         Button(bin.name) { showingBinPicker = true }
                             .foregroundColor(.blue)
                         Button {
-                            selectedBin = nil
-                            binQuantity = 1
+                            controller.selectedBin = nil
+                            controller.binQuantity = 1
                         } label: {
                             Image(systemName: "xmark.circle.fill")
                                 .foregroundColor(.secondary)
@@ -394,11 +387,11 @@ extension QuickAddItemView {
                     Label("Scan Storage Label", systemImage: "qrcode.viewfinder")
                 }
 
-                if selectedBin != nil {
+                if controller.selectedBin != nil {
                     Stepper(
-                        "Quantity in Storage: \(binQuantity)",
-                        value: $binQuantity,
-                        in: 1...max(1, quantity)
+                        "Quantity in Storage: \(controller.binQuantity)",
+                        value: $controller.binQuantity,
+                        in: 1...max(1, controller.quantity)
                     )
                 }
             }

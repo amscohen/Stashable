@@ -32,108 +32,40 @@ struct QuickAddItemView: View {
     @StateObject var recognitionService = ObjectRecognitionService()
     @Query(sort: \Item.name) var existingItems: [Item]
     @Query(sort: \Tag.name) var allTags: [Tag]
+    @Query(sort: \Bin.name) var availableBins: [Bin]
 
+    /// Draft state and decision logic. Keeping everything that isn't
+    /// pure presentation here (not scattered @State) means the Quick
+    /// Add flow is unit-testable: construct a controller, call the
+    /// methods, assert the resulting state.
+    @State var controller = QuickAddController()
+
+    // Presentation-only state (sheet booleans, cached media, analysis
+    // progress). None of this needs to be unit-testable; it belongs to
+    // the SwiftUI runtime.
     @State var capturedImage: UIImage?
-    @State var imageData: Data?
     @State var showingCamera = false
     @State var showingCameraUnavailableAlert = false
     @State var showingPhotoLibrary = false
+    @State var showingPhotoGuide = false
+    @State var showingBinPicker = false
+    @State var showingExistingItemPicker = false
+    @State var showingContainerScanner = false
+    @State var showingBarcodeScanner = false
+    @State var showingQRScanner = false
 
-    // Item details
-    @State var itemName: String = ""
-    @State var quantity: Int = 1
-    @State var notes: String = ""
-    @State var barcode: String = ""
-    @State var dateAdded: Date = Date()
-
-    // Analysis results
     @State var suggestedNames: [String] = []
     @State var detectedBarcodes: [String] = []
     @State var isAnalyzing = false
     @State var analysisComplete = false
     @State var imageQualityResult: ImageQualityResult?
-    @State var showingPhotoGuide = false
-    @State var suggestedTags: [Tag] = []
-
-    // Bin assignment
-    @State var selectedBin: Bin? = nil
-    @State var binQuantity: Int = 1
-    @State var showingBinPicker = false
-    @Query(sort: \Bin.name) var availableBins: [Bin]
-
-    // Nutrition
-    @State var detectedNutritionFacts: NutritionFacts?
-
-    // Product info
-    @State var detectedPrice: Double?
-    @State var detectedWeight: String?
-    @State var itemPrice: String = ""
-    @State var itemWeight: String = ""
-
-    // Barcode / QR scan entry path
-    @State var showingBarcodeScanner = false
-    @State var showingQRScanner = false
-    @State var enteredViaBarcodeScan = false
-    @State var scannedQRCodeValue: String = ""
-
-    // QR scan routing — when a QR is scanned, the review view exposes a
-    // picker that lets the user say whether the code identifies a new
-    // item or an instance of an existing one. The "existing instance"
-    // path is the recovery flow for printed labels whose item disappeared.
-    @State var qrTarget: QRTarget = .newItem
-    @State var chosenExistingItem: Item?
-    @State var showingExistingItemPicker = false
-
-    // Container scan from the bin assignment area. Lets the user point
-    // the camera at a bin's QR/identifier rather than tapping through
-    // the picker.
-    @State var showingContainerScanner = false
-    @State var containerScanMessage: String?
-
-    enum QRTarget: String, CaseIterable, Identifiable {
-        case newItem = "New Item"
-        case existingInstance = "Add to Existing"
-        var id: String { rawValue }
-    }
-
-    /// Whichever code the user just scanned — the dedicated QR
-    /// scanner populates `scannedQRCodeValue`, the general barcode
-    /// scanner populates `barcode`. The routing chooser uses this so
-    /// it shows up regardless of which entry path the user took.
-    var scannedCodeForRouting: String {
-        !scannedQRCodeValue.isEmpty ? scannedQRCodeValue : barcode
-    }
-
-    // Duplicate detection
-    @State var potentialDuplicates: [DuplicateMatch] = []
     @State var selectedExistingItem: Item?
 
-    // USDA nutrition lookup. Settings live in @AppStorage; the lookup
-    // itself is async and reports progress via `usdaStatus`.
+    // USDA settings come from @AppStorage; their values feed into the
+    // lookup helper on the View. Status itself lives on the controller
+    // so tests can assert it without a SwiftUI runtime.
     @AppStorage("usdaAPIKey") var usdaAPIKey: String = ""
     @AppStorage("usdaAutoLookup") var usdaAutoLookup: Bool = true
-    @State var usdaStatus: USDAStatus = .idle
-    /// Last UPC we attempted a lookup for. Prevents repeat calls when
-    /// the user toggles back and forth in the review view.
-    @State var lastLookedUpUPC: String?
-    /// Tags resolved from USDA's `brandedFoodCategory` on the most
-    /// recent successful lookup. Attached to the item at save time
-    /// (whether saving as a new item or merging into an existing one),
-    /// independent of the `suggestedTags` heuristic used for duplicate
-    /// detection — USDA's category is a manufacturer-reported signal,
-    /// so we want it on the item regardless of how busy the suggestion
-    /// list is.
-    @State var usdaCategoryTags: [Tag] = []
-
-    // Flow control
-    @State var currentStep: AddItemStep = .capture
-
-    enum AddItemStep {
-        case capture
-        case analyze
-        case review
-        case duplicateCheck
-    }
 
     init(barcodeGenerator: any BarcodeGenerating = BarcodeGenerator.shared) {
         self.barcodeGenerator = barcodeGenerator
@@ -142,7 +74,7 @@ struct QuickAddItemView: View {
     var body: some View {
         NavigationView {
             VStack {
-                switch currentStep {
+                switch controller.currentStep {
                 case .capture:        cameraView
                 case .analyze:        analysisView
                 case .review:         reviewView
@@ -157,31 +89,29 @@ struct QuickAddItemView: View {
                 }
 
                 ToolbarItem(placement: .navigationBarTrailing) {
-                    if currentStep == .capture {
+                    if controller.currentStep == .capture {
                         Button(action: { showingPhotoGuide = true }) {
                             Image(systemName: "questionmark.circle")
                         }
                     }
                 }
 
-                if currentStep == .review {
+                if controller.currentStep == .review {
                     ToolbarItem(placement: .navigationBarTrailing) {
-                        Button("Save") {
-                            saveFromReview()
-                        }
-                        .disabled(saveDisabled)
+                        Button("Save") { saveFromReview() }
+                            .disabled(controller.saveDisabled)
                     }
                 }
             }
         }
         .sheet(isPresented: $showingCamera) {
             CameraView(selectedPhoto: Binding(
-                get: { imageData },
+                get: { controller.imageData },
                 set: { newData in
                     if let data = newData {
-                        imageData = data
+                        controller.imageData = data
                         capturedImage = UIImage(data: data)
-                        currentStep = .analyze
+                        controller.currentStep = .analyze
                         showingCamera = false
                         Task { await analyzeImage() }
                     }
@@ -190,12 +120,12 @@ struct QuickAddItemView: View {
         }
         .sheet(isPresented: $showingPhotoLibrary) {
             EnhancedPhotoLibraryPicker(selectedPhoto: Binding(
-                get: { imageData },
+                get: { controller.imageData },
                 set: { newData in
                     if let data = newData {
-                        imageData = data
+                        controller.imageData = data
                         capturedImage = UIImage(data: data)
-                        currentStep = .analyze
+                        controller.currentStep = .analyze
                         showingPhotoLibrary = false
                         Task { await analyzeImage() }
                     }
@@ -208,7 +138,10 @@ struct QuickAddItemView: View {
         .fullScreenCover(isPresented: $showingBarcodeScanner) {
             BarcodeScannerSheet { code in
                 showingBarcodeScanner = false
-                handleScannedBarcode(code)
+                let outcome = controller.handleScannedBarcode(code, existingItems: Array(existingItems))
+                if case .newCode(let upc?) = outcome {
+                    Task { await lookupUSDA(for: upc) }
+                }
             } onCancel: {
                 showingBarcodeScanner = false
             }
@@ -216,7 +149,7 @@ struct QuickAddItemView: View {
         .fullScreenCover(isPresented: $showingQRScanner) {
             BarcodeScannerSheet(limitToQR: true) { code in
                 showingQRScanner = false
-                handleScannedQRCode(code)
+                controller.handleScannedQRCode(code)
             } onCancel: {
                 showingQRScanner = false
             }
@@ -226,6 +159,17 @@ struct QuickAddItemView: View {
         } message: {
             Text("Camera is not available on this device or in the simulator. You can still add items manually.")
         }
+    }
+
+    /// View-side Save dispatch. Forwards the pieces the controller
+    /// needs (modelContext, barcodeGenerator, dismissal callback).
+    func saveFromReview() {
+        controller.saveFromReview(
+            existingItems: Array(existingItems),
+            modelContext: modelContext,
+            barcodeGenerator: barcodeGenerator,
+            onFinish: { dismiss() }
+        )
     }
 }
 

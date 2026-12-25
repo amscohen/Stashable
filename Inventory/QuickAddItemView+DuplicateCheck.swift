@@ -18,7 +18,7 @@ extension QuickAddItemView {
                 .font(.title2)
                 .fontWeight(.semibold)
 
-            if let top = potentialDuplicates.first {
+            if let top = controller.potentialDuplicates.first {
                 Text("This may already be in your inventory. Top match confidence: \(top.confidence.label).")
                     .font(.subheadline)
                     .foregroundColor(.secondary)
@@ -27,13 +27,17 @@ extension QuickAddItemView {
 
             ScrollView {
                 LazyVStack(spacing: 12) {
-                    ForEach(potentialDuplicates) { match in
+                    ForEach(controller.potentialDuplicates) { match in
                         DuplicateItemRow(
                             match: match,
                             isSelected: selectedExistingItem?.id == match.item.id
                         ) {
                             selectedExistingItem = match.item
-                            mergeWithExistingItem(match.item)
+                            controller.mergeWithExistingItem(
+                                match.item,
+                                modelContext: modelContext,
+                                onFinish: { dismiss() }
+                            )
                         }
                     }
                 }
@@ -42,12 +46,16 @@ extension QuickAddItemView {
 
             VStack(spacing: 8) {
                 Button("Add as New Item Anyway") {
-                    saveAsNewItem()
+                    controller.saveAsNewItem(
+                        modelContext: modelContext,
+                        barcodeGenerator: barcodeGenerator,
+                        onFinish: { dismiss() }
+                    )
                 }
                 .buttonStyle(.borderedProminent)
 
                 Button("Cancel") {
-                    currentStep = .review
+                    controller.currentStep = .review
                 }
                 .buttonStyle(.bordered)
             }
