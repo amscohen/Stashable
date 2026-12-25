@@ -14,6 +14,23 @@
 //  without a SwiftUI runtime: construct a controller, call methods
 //  with stub inputs, assert the resulting state.
 //
+//  Save paths — all three insert `ItemInstance` rows via
+//  `InventoryMutations.add`, which is the single write entry point
+//  for the data model. They differ only in two dimensions:
+//
+//    - Does the parent `Item` already exist?
+//    - Is the first instance pre-labeled with a scanned QR code?
+//
+//  | method                      | new Item? | pre-labeled instance? |
+//  | --------------------------- | --------- | --------------------- |
+//  | saveAsNewItem               | yes       | no                    |
+//  | mergeWithExistingItem       | no        | no                    |
+//  | saveAsInstanceOfExisting    | no        | yes (scanned QR)      |
+//
+//  "Instance" is not a tier the user opts into — every physical unit
+//  is an `ItemInstance`. The user-facing distinction is only whether
+//  it has a printed QR label.
+//
 
 import Foundation
 import SwiftData

@@ -21,30 +21,35 @@ xcodebuild test -scheme Stashable -destination 'platform=iOS Simulator,name=iPho
 xcodebuild clean -scheme Stashable
 ```
 
-Test files live inside `Inventory.xcodeproj/` (not in a separate `InventoryTests/` folder): `ItemTests.swift`, `BinTests.swift`, `TagTests.swift`, `BarcodeGeneratorTests.swift`, `InventoryIntegrationTests.swift`, `InventoryValidationTests.swift`, `TestUtilities.swift`.
+Test files live in `InventoryTests/` (unit tests) and `InventoryUITests/` (XCUITest flows), both set up as `PBXFileSystemSynchronizedRootGroup` — Xcode auto-discovers new files in those folders, so adding a test requires no `project.pbxproj` edit.
 
-Tests use the **Swift Testing** framework (`import Testing`, `@Test`, `#expect`) — not XCTest.
+Tests use the **Swift Testing** framework (`import Testing`, `@Test`, `#expect`, `@Suite`) — not XCTest. The XCUITest flows in `InventoryUITests/` are the exception (XCUITest requires XCTest).
 
 ## Architecture Overview
 
 ### Data Layer — SwiftData
 
-Four `@Model` classes form the schema, initialized in `InventoryApp.swift`:
+**Mental model: one `ItemInstance` row per physical unit.** `Item` is the SKU (name, barcode, nutrition, tags — what's shared across units). `ItemInstance` is the unit (bin, price, measurement, per-unit QR, dateAdded, expiration, consumed status). Adding "4 cans of beans" inserts 4 `ItemInstance` rows parented to the same `Item`. The active total for an item is `item.instances.filter { $0.isActive }.count`.
 
-- **`Item`** — inventory item with name, barcode, quantity (unallocated), photos, notes, tags, plus optional `qrCode`, `price`, `weight`. `FoodItem: Item` is a subclass gated on `@available(iOS 26.0, *)`.
-- **`Bin`** — physical storage container with name, identifier, location, photos, tags
-- **`ItemBinStorage`** — join record between Item and Bin; holds `quantityInBin` and a per-instance `instanceQRDates: [String: Date]` map (unique QRs generated when printing a label from a bin-storage context — see `BarcodePrintView`)
-- **`Tag`** — label with name and hex color; has bidirectional relationships to both Items and Bins
+The `@Model` classes, initialized in `InventoryApp.swift`:
 
-Delete rules: Item and Bin deletions **cascade** to their `ItemBinStorage` records. Tags use **nullify** (tags survive item/bin deletion).
+- **`Item`** — SKU-level metadata: name, barcode, qrCode, photos, notes, tags, optional `price`/`weight`, `defaultMeasurement`, `shelfLifeYears`. `FoodItem: Item` is a subclass (gated `@available(iOS 26.0, *)`) that adds `nutritionFacts` and `customNutritionRows`.
+- **`ItemInstance`** — a single physical unit. Owns `bin`, `qrCode` (nil = unlabeled), `price`, `measurement`, `dateAdded`, `expirationDate`, `statusRaw` (active/consumed), `consumedDate`, per-unit `lastLocationPhoto`, per-unit `notes`.
+- **`Bin`** — physical storage container: name, identifier, location, photos, tags.
+- **`Tag`** — label with name and hex color; bidirectional relationships to Items *and* Bins.
+- **`CustomUnit`** — user-defined measurement unit (name + conversion).
 
-Effective item quantity = `item.quantity` (unallocated) + sum of `ItemBinStorage.quantityInBin`. Never conflate the two.
+Delete rules: `Item` → `ItemInstance` **cascade** (deleting a SKU deletes its units). `Bin` → `ItemInstance.bin` **nullify** (deleting a bin leaves the units intact, just unallocated). `Tag` relationships **nullify** both ways.
 
-**Schema versioning.** The schema is wired through `InventorySchemaV1: VersionedSchema` in `InventorySchema.swift`, and the `ModelContainer` uses `InventoryMigrationPlan` as its migration plan. V1 currently re-exports the top-level `@Model` types rather than nesting them. The top-of-file guide in `InventorySchema.swift` documents how to freeze V1 and add V2 when the first schema change lands (copy models into the V1 namespace, add V2, add a `MigrationStage`, bump typealiases).
+**Writes go through `InventoryMutations`.** `add(count:of:to:)`, `move`, `remove`, `consume`, `revive`, `assignQR` — centralized so the mutation layer stays the single source of correctness. Do not insert / delete `ItemInstance` rows from views directly.
+
+**V6 dual-write window (still open).** `Item.unallocatedQuantity`, `ItemBinStorage.quantityInBin`, and `ItemBinStorage.instanceQRDates` are **legacy mirrors** of the instance data. `InventoryMutations` keeps them in sync on every write. Several reader sites still consume the mirrors instead of counting instances — `ItemDetailView`, `QuantityAdjustmentView`, `ItemStorageManagerView`, `BinDetailView` delete-merge, `BarcodeResolver` (one branch), `BarcodePrintView`. The planned V7 schema drops `ItemBinStorage` and the three legacy fields; those readers need to switch to instance-based counts first. `InventoryMutations.consistencyReport` is the drift-detection safety net during the window.
+
+**Schema versioning.** `InventorySchema.swift` currently defines `InventorySchemaV5` (frozen, kept only for test fixtures and migration source) alongside the implicit V6 shape. V6 is the live schema; existing V5 stores are brought up via `PersistenceLoader.migrateV5toV6IfNeeded` — a **sqlite-direct extract → JSON snapshot → wipe → fresh V6 import** path, not a SwiftData `MigrationStage`. The V5 ENHANCEMENTS.md retro documents why ("Wall #1" — registering frozen + live `@Model` classes with the same name trips runtime metadata collisions). V1–V4 stores fall through to `PersistenceFailureView` for backup-restore recovery.
 
 **Deletion and faults.** SwiftData attributes fault-resolve lazily; touching them after delete ordering can crash. `Item.resolveFaultsForDeletion()` warms `photos`, `lastLocationPhoto`, and `binStorages.count` before deletion — call it from any item deletion path (`ItemDetailView.deleteItem()`, `ContentView.performItemDeletion`).
 
-**Barcode resolution.** `BarcodeResolver.resolve(_:items:bins:)` is the single source of truth for mapping a scanned code to an `Item` or `Bin`. Match order: `Item.barcode` → `Item.qrCode` → `Bin.identifier`. All scan handlers (`ContentView`, `BarcodeManagementView`, `QuickAddItemView`) should go through it rather than re-implementing the lookup.
+**Barcode resolution.** `BarcodeResolver.resolve(_:items:bins:)` is the single source of truth for mapping a scanned code to an `Item`, `ItemInstance`, or `Bin`. Match order: `ItemInstance.qrCode` (labeled unit) → `Item.qrCode` → `ItemBinStorage.instanceQRDates` (legacy per-storage QR map — removed in V7) → `Item.barcode` (manufacturer) → `Bin.identifier`. All scan handlers go through it; do not re-implement the lookup.
 
 ### UI Layer — SwiftUI
 
@@ -54,8 +59,12 @@ Cross-view navigation (e.g., tapping a barcode scan result to open an item) uses
 
 ### Services
 
-- **`BarcodeGenerator`** (singleton) — generates unique barcodes (timestamp-based), validates strings, renders `CIImage` for Code 128 / QR / Aztec / PDF417 formats
-- **`ObjectRecognitionService`** (`@MainActor @ObservableObject`) — Vision framework wrapper for OCR and object recognition; maps recognized objects to inventory categories
+- **`BarcodeGenerator`** (singleton) — generates unique barcodes (timestamp-based), validates strings, renders `CIImage` for Code 128 / QR / Aztec / PDF417 formats. Conforms to `BarcodeGenerating` so tests inject a stub.
+- **`ObjectRecognitionService`** (`@MainActor @Observable`) — Vision + CoreML wrapper for OCR, object recognition, barcode detection, and nutrition/product-info parsing. Conforms to `RecognitionServicing` (narrow protocol) so tests inject `FakeRecognitionService` with deterministic fixtures. Views hold it as plain `@State`.
+
+### Controllers
+
+`QuickAddController` (`@Observable @MainActor`) owns the Quick Add flow's state machine (capture → analyze → review → duplicateCheck), all draft fields, and the three save paths. `QuickAddItemView` is presentation-only glue: holds the controller, the recognition service, sheet booleans, and the captured `UIImage`. New non-trivial flows should follow the same pattern (controller + protocol-seamed services) rather than growing another large view.
 
 ### Camera and barcode scanning
 
