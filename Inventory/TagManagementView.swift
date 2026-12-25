@@ -94,6 +94,8 @@ struct TagManagementView: View {
                         Button(action: { showingAddTag = true }) {
                             Image(systemName: "plus")
                         }
+                        .accessibilityLabel("Add Tag")
+                        .accessibilityIdentifier("add-tag-button")
                     }
                 }
             }

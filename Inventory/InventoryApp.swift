@@ -58,6 +58,14 @@ struct PersistenceRoot: View {
 
     private func load() {
         do {
+            // UI test hook: wipe the on-disk store before opening so each
+            // scenario starts hermetic. No production path sets this flag.
+            if CommandLine.arguments.contains("-UI_TEST_RESET_STORE") {
+                try? PersistenceLoader.removeStoreOnDisk()
+                if let marker = PersistenceLoader.v6MigrationMarkerURL {
+                    try? FileManager.default.removeItem(at: marker)
+                }
+            }
             let container = try PersistenceLoader.makeContainer()
             #if DEBUG
             // V4 dual-write soak: surface any drift between the new
