@@ -46,13 +46,13 @@ struct ItemStorageManagerView: View {
         NavigationView {
             Form {
                 Section {
-                    Stepper("Unallocated: \(item.unallocatedQuantity)", value: Binding(
-                        get: { item.unallocatedQuantity },
+                    Stepper("Unallocated: \(item.unallocatedInstanceCount)", value: Binding(
+                        get: { item.unallocatedInstanceCount },
                         set: { newValue in
                             updateUnallocatedQuantity(to: newValue)
                         }
                     ), in: 0...Int.max)
-                    .onChange(of: item.unallocatedQuantity) { _, _ in
+                    .onChange(of: item.unallocatedInstanceCount) { _, _ in
                         checkForZeroQuantity()
                     }
                 } header: {
@@ -83,7 +83,7 @@ struct ItemStorageManagerView: View {
                     } header: {
                         Text("Move to a Bin")
                     } footer: {
-                        if item.unallocatedQuantity == 0 {
+                        if item.unallocatedInstanceCount == 0 {
                             Text("No unallocated units available. Increase the Unallocated stepper above first, or move units back from an existing bin.")
                         } else {
                             Text("Tap a bin to move one unallocated unit into it.")
@@ -144,7 +144,8 @@ struct ItemStorageManagerView: View {
         // Upper bound = current bin count + remaining unallocated.
         // Past that we'd be creating new units, which only the
         // Unallocated stepper is allowed to do.
-        let maxAllowed = storage.quantityInBin + item.unallocatedQuantity
+        let inBin = item.activeCount(in: bin)
+        let maxAllowed = inBin + item.unallocatedInstanceCount
         VStack(spacing: 8) {
             HStack {
                 VStack(alignment: .leading) {
@@ -173,9 +174,9 @@ struct ItemStorageManagerView: View {
                 .buttonStyle(.bordered)
                 .controlSize(.small)
             }
-            Stepper("Quantity in \(bin.name): \(storage.quantityInBin)",
+            Stepper("Quantity in \(bin.name): \(inBin)",
                     value: Binding(
-                        get: { storage.quantityInBin },
+                        get: { inBin },
                         set: { newValue in
                             updateBinQuantity(storage: storage, to: newValue)
                         }
@@ -186,7 +187,7 @@ struct ItemStorageManagerView: View {
 
     @ViewBuilder
     private func availableBinRow(bin: Bin) -> some View {
-        let canMove = item.unallocatedQuantity > 0
+        let canMove = item.unallocatedInstanceCount > 0
         HStack {
             VStack(alignment: .leading) {
                 Text(bin.name).font(.headline)
@@ -215,14 +216,14 @@ struct ItemStorageManagerView: View {
     /// the Move button is also disabled in that state, so this is just
     /// belt-and-suspenders.
     private func moveUnallocated(to bin: Bin) {
-        guard item.unallocatedQuantity > 0 else { return }
+        guard item.unallocatedInstanceCount > 0 else { return }
         InventoryMutations.moveUnallocated(count: 1, of: item, to: bin, in: modelContext)
         storages = item.binStorages
         try? modelContext.save()
     }
 
     private func updateUnallocatedQuantity(to newValue: Int) {
-        let delta = newValue - item.unallocatedQuantity
+        let delta = newValue - item.unallocatedInstanceCount
         if delta > 0 {
             InventoryMutations.add(count: delta, of: item, to: nil, in: modelContext)
         } else if delta < 0 {
@@ -240,10 +241,10 @@ struct ItemStorageManagerView: View {
             removeBinStorage(storage)
             return
         }
-        let delta = newValue - storage.quantityInBin
         guard let bin = storage.bin else { return }
+        let delta = newValue - item.activeCount(in: bin)
         if delta > 0 {
-            let canMove = min(delta, item.unallocatedQuantity)
+            let canMove = min(delta, item.unallocatedInstanceCount)
             guard canMove > 0 else { return }
             InventoryMutations.moveUnallocated(count: canMove, of: item, to: bin, in: modelContext)
         } else if delta < 0 {
@@ -269,8 +270,10 @@ struct ItemStorageManagerView: View {
         for inst in toMove {
             InventoryMutations.move(inst, to: nil, in: modelContext)
         }
-        // The storage row is now zero-quantity; remove it so the
-        // "Move to a Bin" list re-includes this bin.
+        // The storage row is now zero-quantity (legacy mirror is kept
+        // in sync by InventoryMutations.move above); drop it so the
+        // "Move to a Bin" list re-includes this bin. This explicit
+        // delete goes away in V7 when ItemBinStorage disappears.
         if storage.quantityInBin == 0 {
             modelContext.delete(storage)
         }
@@ -327,9 +330,10 @@ struct EditStorageView: View {
         self.storage = storage
         self.item = item
         self.onUpdate = onUpdate
-        _quantity = State(initialValue: storage.quantityInBin)
+        let inBin = storage.bin.map { item.activeCount(in: $0) } ?? 0
+        _quantity = State(initialValue: inBin)
         _notes = State(initialValue: storage.notes)
-        self.maxQuantity = storage.quantityInBin + item.unallocatedQuantity
+        self.maxQuantity = inBin + item.unallocatedInstanceCount
     }
 
     var body: some View {
@@ -385,12 +389,12 @@ struct EditStorageView: View {
             return
         }
 
-        let delta = quantity - storage.quantityInBin
+        let delta = quantity - item.activeCount(in: bin)
 
         if delta > 0 {
             // Move units in from unallocated. Stepper bound prevents
             // exceeding what's available; min() is defensive.
-            let toMove = min(delta, item.unallocatedQuantity)
+            let toMove = min(delta, item.unallocatedInstanceCount)
             if toMove > 0 {
                 InventoryMutations.moveUnallocated(count: toMove, of: item, to: bin, in: modelContext)
             }
