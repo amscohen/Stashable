@@ -11,7 +11,7 @@ import SwiftData
 enum ItemSort: String, CaseIterable, Identifiable {
     case dateAdded = "Date Added"
     case name = "Name"
-    case bin = "Bin"
+    case bin = "Container"
 
     var id: String { rawValue }
 
@@ -545,7 +545,7 @@ struct RecoverFromScanSheet: View {
     enum EntityKind: String, CaseIterable, Identifiable {
         case item = "Item"
         case instance = "Instance"
-        case bin = "Bin"
+        case bin = "Container"
         var id: String { rawValue }
     }
 

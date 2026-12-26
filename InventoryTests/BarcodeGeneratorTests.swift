@@ -100,11 +100,11 @@ struct BarcodeAssociationTypeTests {
         #expect(association.typeDescription == "Item")
     }
 
-    @Test("BarcodeAssociationType for Bin")
+    @Test("BarcodeAssociationType for Container")
     func barcodeAssociationTypeBin() async throws {
         let bin = Bin(name: "Test Bin")
         let association = BarcodeAssociationType.bin(bin)
         #expect(association.displayName == "Test Bin")
-        #expect(association.typeDescription == "Bin")
+        #expect(association.typeDescription == "Container")
     }
 }

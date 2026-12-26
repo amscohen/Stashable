@@ -215,7 +215,7 @@ enum BarcodeAssociationType {
         case .item:
             return "Item"
         case .bin:
-            return "Bin"
+            return "Container"
         }
     }
 }
