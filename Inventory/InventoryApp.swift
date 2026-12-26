@@ -510,6 +510,35 @@ enum PersistenceLoader {
         try content.write(to: url, options: .atomic)
     }
 
+    // MARK: - V6 → V7 migration (staged)
+
+    /// Marker written once a store has reached V7 shape.
+    static var v7MigrationMarkerURL: URL? {
+        baseDirectory?.appendingPathComponent("schema-v7.marker")
+    }
+
+    /// JSON snapshot taken during V6→V7 migration. Survives a failed
+    /// import so `PersistenceFailureView` can offer it for re-import.
+    static var preV7MigrationJSONURL: URL? {
+        baseDirectory?.appendingPathComponent("pre-v7-migration.json")
+    }
+
+    /// Bring a V6 store up to V7 shape. Same sqlite-direct snapshot /
+    /// wipe / import pattern as V5→V6, but with a salvage pass:
+    ///   - `ItemBinStorage.instanceQRDates[qr]` → `ItemInstance.qrCode`
+    ///     on the matching active unit whose qrCode is nil.
+    ///   - Non-empty `ItemBinStorage.notes` → appended to `Item.notes`
+    ///     with a `"\n\n[notes from <bin>]: …"` prefix.
+    ///
+    /// NOT YET IMPLEMENTED. Throws `V7MigrationError.notImplemented`;
+    /// tests in `MigrationV6toV7Tests` and
+    /// `InventoryBackupV7UpgradeTests` are red against this stub and
+    /// go green when the migration lands.
+    @MainActor
+    static func migrateV6toV7IfNeeded() throws {
+        throw V7MigrationError.notImplemented
+    }
+
     /// Replace the live store on disk with the contents of `snapshot`.
     /// Wipes the live store first (same as `removeStoreOnDisk`) so the
     /// restore lands cleanly. Caller must ensure no `ModelContainer`
@@ -558,6 +587,18 @@ enum PersistenceLoader {
         let externalData = dir.appendingPathComponent("_EXTERNAL_DATA")
         if fm.fileExists(atPath: externalData.path) {
             try fm.removeItem(at: externalData)
+        }
+    }
+}
+
+/// Errors surfaced by the V6→V7 migration path.
+enum V7MigrationError: LocalizedError, Equatable {
+    case notImplemented
+
+    var errorDescription: String? {
+        switch self {
+        case .notImplemented:
+            return "V6→V7 migration is staged but not yet implemented."
         }
     }
 }
