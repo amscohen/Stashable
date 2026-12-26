@@ -11,7 +11,9 @@ import SwiftData
 struct QuantityAdjustmentView: View {
     @Environment(\.modelContext) private var modelContext
     @Environment(\.dismiss) private var dismiss
-    
+
+    @Query(sort: \Bin.name) private var allBins: [Bin]
+
     let item: Item
     let onQuantityChange: (() -> Void)?
 
@@ -21,6 +23,10 @@ struct QuantityAdjustmentView: View {
     /// Defaults to today; the user can override before adjusting.
     /// Decrements don't touch the existing `dateAdded` values.
     @State private var adjustmentDate: Date = Date()
+
+    /// When non-nil, presents `BarcodePrintView` for per-instance
+    /// (item-in-bin) label printing.
+    @State private var binToPrint: Bin?
 
     init(item: Item, onQuantityChange: (() -> Void)? = nil) {
         self.item = item
@@ -56,35 +62,30 @@ struct QuantityAdjustmentView: View {
                         }
                     ), in: 0...Int.max)
 
-                    ForEach(item.instancesGroupedByBin.compactMap { entry -> (bin: Bin, count: Int)? in
-                        guard let bin = entry.bin else { return nil }
-                        return (bin: bin, count: entry.instances.count)
-                    }, id: \.bin.persistentModelID) { group in
-                        HStack {
-                            VStack(alignment: .leading) {
-                                Text(group.bin.name)
-                                    .font(.headline)
-                                if !group.bin.location.isEmpty {
-                                    Text(group.bin.location)
-                                        .font(.caption)
-                                        .foregroundColor(.secondary)
-                                }
-                            }
-
-                            Spacer()
-
-                            Stepper("Qty: \(group.count)", value: Binding(
-                                get: { group.count },
-                                set: { newValue in
-                                    updateBinQuantity(bin: group.bin, to: newValue)
-                                }
-                            ), in: 0...Int.max)
-                            .labelsHidden()
-                        }
-                        .padding(.vertical, 2)
+                    let occupied = occupiedBinGroups
+                    ForEach(occupied, id: \.bin.persistentModelID) { group in
+                        occupiedBinRow(bin: group.bin, count: group.count)
                     }
                 }
-                
+
+                let occupiedIDs = Set(occupiedBinGroups.map(\.bin.persistentModelID))
+                let availableBins = allBins.filter { !occupiedIDs.contains($0.persistentModelID) }
+                if !availableBins.isEmpty {
+                    Section {
+                        ForEach(availableBins) { bin in
+                            availableBinRow(bin: bin)
+                        }
+                    } header: {
+                        Text("Move to a Container")
+                    } footer: {
+                        if item.unallocatedInstanceCount == 0 {
+                            Text("No unallocated units available. Increase the Unallocated stepper above first, or decrement an existing container to move units back.")
+                        } else {
+                            Text("Tap a container to move one unallocated unit into it.")
+                        }
+                    }
+                }
+
                 Section("Summary") {
                     HStack {
                         Text("Total Quantity")
@@ -103,7 +104,7 @@ struct QuantityAdjustmentView: View {
                     }
                 }
             }
-            .navigationTitle("Adjust Quantities")
+            .navigationTitle("Manage Units")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {
@@ -129,8 +130,88 @@ struct QuantityAdjustmentView: View {
         } message: {
             Text("This item has zero quantity in all locations. Would you like to delete the item completely?")
         }
+        .sheet(item: $binToPrint) { bin in
+            PrintInstanceSelectorView(source: .itemInBin(item: item, bin: bin))
+        }
     }
-    
+
+    // MARK: - Bin row builders
+
+    /// (bin, active count) pairs for bins this item currently sits in.
+    /// Active-only so a bin that only has consumed history doesn't
+    /// show up as "occupied."
+    private var occupiedBinGroups: [(bin: Bin, count: Int)] {
+        item.instancesGroupedByBin.compactMap { entry in
+            guard let bin = entry.bin else { return nil }
+            return (bin: bin, count: entry.instances.count)
+        }
+    }
+
+    @ViewBuilder
+    private func occupiedBinRow(bin: Bin, count: Int) -> some View {
+        HStack {
+            VStack(alignment: .leading) {
+                Text(bin.name).font(.headline)
+                if !bin.location.isEmpty {
+                    Text(bin.location)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+
+            Spacer()
+
+            Button {
+                binToPrint = bin
+            } label: {
+                Image(systemName: "printer")
+            }
+            .buttonStyle(.bordered)
+            .controlSize(.small)
+            .accessibilityLabel("Print labels for this container")
+
+            Stepper("Qty: \(count)", value: Binding(
+                get: { count },
+                set: { newValue in
+                    updateBinQuantity(bin: bin, to: newValue)
+                }
+            ), in: 0...Int.max)
+            .labelsHidden()
+        }
+        .padding(.vertical, 2)
+    }
+
+    @ViewBuilder
+    private func availableBinRow(bin: Bin) -> some View {
+        let canMove = item.unallocatedInstanceCount > 0
+        HStack {
+            VStack(alignment: .leading) {
+                Text(bin.name).font(.headline)
+                if !bin.location.isEmpty {
+                    Text(bin.location)
+                        .font(.caption)
+                        .foregroundColor(.secondary)
+                }
+            }
+            Spacer()
+            Button {
+                moveUnallocated(to: bin)
+            } label: {
+                Label("Move", systemImage: "arrow.right")
+                    .labelStyle(.titleOnly)
+            }
+            .buttonStyle(.borderedProminent)
+            .controlSize(.small)
+            .disabled(!canMove)
+        }
+    }
+
+    private func moveUnallocated(to bin: Bin) {
+        guard item.unallocatedInstanceCount > 0 else { return }
+        InventoryMutations.moveUnallocated(count: 1, of: item, to: bin, in: modelContext)
+        try? modelContext.save()
+    }
+
     private func updateUnallocatedQuantity(to newValue: Int) {
         let delta = newValue - item.unallocatedInstanceCount
         if delta > 0 {

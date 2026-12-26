@@ -63,7 +63,7 @@ struct ItemRowView: View {
                     }
 
                     if item.isInBins {
-                        Text("(\(item.binCount) bins)")
+                        Text("(\(item.binCount) containers)")
                             .font(.caption)
                             .foregroundColor(.blue)
                     }

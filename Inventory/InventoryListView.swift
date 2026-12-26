@@ -266,8 +266,8 @@ struct InventoryListView: View {
                             }
 
                             Section("Filter") {
-                                Picker("Bin", selection: $filterBin) {
-                                    Text("All Bins").tag(Bin?.none)
+                                Picker("Container", selection: $filterBin) {
+                                    Text("All Containers").tag(Bin?.none)
                                     ForEach(allBins) { bin in
                                         Text(bin.name).tag(Bin?.some(bin))
                                     }

@@ -360,7 +360,7 @@ struct ItemDetailView: View {
                         )
                     } label: {
                         unitsBinRow(name: "Unallocated",
-                                    location: "Not assigned to a bin",
+                                    location: "Not assigned to a container",
                                     count: unallocated.instances.count,
                                     color: .orange)
                     }
@@ -524,7 +524,7 @@ struct ItemDetailView: View {
     private var lastKnownLocationSection: some View {
         Section("Last Known Location") {
             if !isEditing && item.isInBins {
-                Text("Item location follows bin locations")
+                Text("Item location follows container locations")
                     .foregroundColor(.secondary)
                     .italic()
             } else if let data = lastLocationPhoto, let img = UIImage(data: data) {
@@ -763,7 +763,7 @@ struct ItemDetailView: View {
             CameraPicker(selectedPhoto: $lastLocationPhoto)
         }
         .sheet(isPresented: $showingStorageManager) {
-            ItemStorageManagerView(item: item)
+            QuantityAdjustmentView(item: item)
         }
         .sheet(isPresented: $showingBinPicker) {
             BinPickerView(selectedBin: $selectedBin, isPresented: $showingBinPicker)
@@ -1281,15 +1281,15 @@ struct NewBinView: View {
     var body: some View {
         NavigationView {
             Form {
-                Section("Bin Details") {
-                    TextField("Bin Name", text: $name)
+                Section("Container Details") {
+                    TextField("Container Name", text: $name)
                     TextField("Identifier", text: $identifier)
                     TextField("Location", text: $location)
                     TextField("Notes", text: $notes, axis: .vertical)
                         .lineLimit(2...4)
                 }
             }
-            .navigationTitle("New Bin")
+            .navigationTitle("New Container")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .navigationBarLeading) {

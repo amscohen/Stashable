@@ -88,11 +88,11 @@ struct ConsumedHistoryGroups {
 
             if bucket == nowMonthStart {
                 thisMonthCount += 1
-                thisMonthSpend += inst.price ?? 0
+                thisMonthSpend += inst.effectivePrice ?? 0
             }
             if consumedAt >= ninetyDaysAgo {
                 last90Count += 1
-                last90Spend += inst.price ?? 0
+                last90Spend += inst.effectivePrice ?? 0
             }
         }
 
@@ -128,7 +128,7 @@ struct ConsumedHistoryGroups {
         var spend = 0.0
         var priced = 0
         for unit in units {
-            if let price = unit.price {
+            if let price = unit.effectivePrice {
                 spend += price
                 priced += 1
             }
@@ -271,7 +271,7 @@ private struct ConsumedRow: View {
                 }
             }
             Spacer()
-            if let price = instance.price {
+            if let price = instance.effectivePrice {
                 Text(price, format: .currency(code: Locale.current.currency?.identifier ?? "USD"))
                     .font(.caption.weight(.semibold))
                     .foregroundStyle(.secondary)

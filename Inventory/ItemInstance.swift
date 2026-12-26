@@ -156,6 +156,18 @@ final class ItemInstance {
         measurement ?? item?.defaultMeasurement
     }
 
+    /// Effective price for display and spend math: this unit's value
+    /// if set, else the parent item's SKU-level default. nil if
+    /// neither is populated. `Item.price` is the sticker price the
+    /// user set once for the SKU; `ItemInstance.price` overrides it
+    /// when a single unit cost something different (sale, gift,
+    /// different store). Analytics that sum spend must fall back to
+    /// the SKU price, otherwise units never given a per-unit override
+    /// disappear from totals.
+    var effectivePrice: Double? {
+        price ?? item?.price
+    }
+
     /// True if this instance has been labeled with a printable QR code.
     var isLabeled: Bool { qrCode != nil }
 

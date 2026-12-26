@@ -3,11 +3,9 @@
 //  InventoryTests
 //
 //  Regression tests for V7 audit findings #1, #2, #4: the mutation
-//  helpers (and the one local candidate query in
-//  `ItemStorageManagerView`) must filter to active instances so a
-//  stepper tap on a bin that holds both active + consumed units
-//  doesn't rewrite the consumed unit's historical bin or delete it
-//  outright.
+//  helpers must filter to active instances so a stepper tap on a
+//  bin that holds both active + consumed units doesn't rewrite
+//  the consumed unit's historical bin or delete it outright.
 //
 
 import Testing

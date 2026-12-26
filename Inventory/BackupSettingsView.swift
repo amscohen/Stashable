@@ -149,7 +149,7 @@ struct BackupSettingsView: View {
                     Text("Printing")
                 } footer: {
                     if printQueue.isEmpty {
-                        Text("Labels you queue from item, bin, or instance screens land here. Open the queue when you're ready to print a sheet.")
+                        Text("Labels you queue from item, container, or instance screens land here. Open the queue when you're ready to print a sheet.")
                     } else {
                         Text("\(printQueue.count) label\(printQueue.count == 1 ? "" : "s") waiting. Tap to choose a label template and print.")
                     }

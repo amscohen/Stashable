@@ -40,7 +40,7 @@ struct TagManagementView: View {
                             Text("No Tags")
                                 .font(.headline)
                                 .foregroundColor(.secondary)
-                            Text("Create tags to organize your items and bins")
+                            Text("Create tags to organize your items and containers")
                                 .font(.subheadline)
                                 .foregroundColor(.secondary)
                                 .multilineTextAlignment(.center)
@@ -117,7 +117,7 @@ struct TagManagementView: View {
             }
             Button("Cancel", role: .cancel) { }
         } message: { tag in
-            Text("Are you sure you want to delete '\(tag.name)'? This will remove it from all \(tag.totalUsageCount) items and bins.")
+            Text("Are you sure you want to delete '\(tag.name)'? This will remove it from all \(tag.totalUsageCount) items and containers.")
         }
     }
     
@@ -162,7 +162,7 @@ struct TagRowView: View {
                                 .font(.caption)
                                 .foregroundColor(.secondary)
                         }
-                        Text("\(tag.binCount) bin\(tag.binCount == 1 ? "" : "s")")
+                        Text("\(tag.binCount) container\(tag.binCount == 1 ? "" : "s")")
                             .font(.caption)
                             .foregroundColor(.secondary)
                     }
@@ -349,7 +349,7 @@ struct EditTagView: View {
             // string).
             if tag.totalUsageCount > 0 {
                 Section {
-                    Text("Used by \(tag.itemCount) item\(tag.itemCount == 1 ? "" : "s") and \(tag.binCount) bin\(tag.binCount == 1 ? "" : "s"). Renaming or recoloring updates them all.")
+                    Text("Used by \(tag.itemCount) item\(tag.itemCount == 1 ? "" : "s") and \(tag.binCount) container\(tag.binCount == 1 ? "" : "s"). Renaming or recoloring updates them all.")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }

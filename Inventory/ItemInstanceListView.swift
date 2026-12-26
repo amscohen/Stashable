@@ -75,7 +75,7 @@ private struct InstanceRow: View {
             // Per-instance attributes when present — keeps the row
             // informative without committing the user to opening detail.
             HStack(spacing: 12) {
-                if let price = instance.price {
+                if let price = instance.effectivePrice {
                     Label {
                         Text(price, format: .currency(code: Locale.current.currency?.identifier ?? "USD"))
                     } icon: {

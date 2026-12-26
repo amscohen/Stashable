@@ -104,6 +104,52 @@ struct ItemInstanceTests {
         #expect(inst.effectiveMeasurement == nil)
     }
 
+    // MARK: - effectivePrice fallback
+
+    @Test("effectivePrice returns the instance's own value when set")
+    func effectivePriceOwnValue() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+
+        let item = Item(name: "Beans")
+        item.price = 4.99
+        context.insert(item)
+
+        let inst = ItemInstance(item: item, price: 3.49)
+        context.insert(inst)
+
+        #expect(inst.effectivePrice == 3.49)
+    }
+
+    @Test("effectivePrice falls back to the parent item's SKU price when nil")
+    func effectivePriceFallsBack() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+
+        let item = Item(name: "Beans")
+        item.price = 4.99
+        context.insert(item)
+
+        let inst = ItemInstance(item: item)
+        context.insert(inst)
+
+        #expect(inst.effectivePrice == 4.99,
+                "a unit with no override should report the SKU default — without this, spend math would count the unit as free")
+    }
+
+    @Test("effectivePrice is nil when neither instance nor item carry a price")
+    func effectivePriceNilWhenAbsent() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+
+        let item = Item(name: "Beans")
+        context.insert(item)
+        let inst = ItemInstance(item: item)
+        context.insert(inst)
+
+        #expect(inst.effectivePrice == nil)
+    }
+
     // MARK: - Fault resolution
 
     @Test("resolveFaultsForDeletion touches lastLocationPhoto without crashing")

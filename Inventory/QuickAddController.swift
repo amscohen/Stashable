@@ -273,9 +273,9 @@ final class QuickAddController {
         case .bin(let bin):
             selectedBin = bin
         case .item, .instance:
-            containerScanMessage = "That code is for an item, not a container. Try a bin label."
+            containerScanMessage = "That code is for an item, not a container. Try a container label."
         case .notFound:
-            containerScanMessage = "No container found for that code. Use Select Bin to pick one or create a new bin."
+            containerScanMessage = "No container found for that code. Use Select Container to pick one or create a new container."
         }
     }
 

@@ -35,7 +35,7 @@ struct BarcodeManagementView: View {
     
     enum AssociationType: String, CaseIterable {
         case item = "Item"
-        case bin = "Bin"
+        case bin = "Container"
     }
     
     var body: some View {
@@ -145,11 +145,11 @@ struct BarcodeManagementView: View {
     private var binSelectionView: some View {
         Group {
             if bins.isEmpty {
-                Text("No bins available")
+                Text("No containers available")
                     .foregroundColor(.secondary)
             } else {
-                Picker("Select Bin", selection: $selectedBin) {
-                    Text("Choose a bin").tag(nil as Bin?)
+                Picker("Select Container", selection: $selectedBin) {
+                    Text("Choose a container").tag(nil as Bin?)
                     ForEach(bins) { bin in
                         Text(bin.name).tag(bin as Bin?)
                     }
@@ -256,16 +256,16 @@ struct BarcodeManagementView: View {
                 }
             }
 
-            Section("Bin QR Codes") {
+            Section("Container QR Codes") {
                 if binsWithBarcodes.isEmpty {
-                    Text("No bins with identifiers")
+                    Text("No containers with identifiers")
                         .foregroundColor(.secondary)
                 } else {
                     ForEach(binsWithBarcodes) { bin in
                         BarcodeRowView(
                             title: bin.name,
                             barcode: bin.identifier.isEmpty ? bin.name : bin.identifier,
-                            type: "Bin",
+                            type: "Container",
                             onPrint: {
                                 openPrintSheet(for: bin.identifier.isEmpty ? bin.name : bin.identifier)
                             }
@@ -406,7 +406,7 @@ struct BarcodeManagementView: View {
     private func showCreateNewWithBarcode(_ code: String) {
         let alert = UIAlertController(
             title: "Barcode Not Found",
-            message: "No item or bin found with barcode '\(code)'. Would you like to create a new one?",
+            message: "No item or container found with barcode '\(code)'. Would you like to create a new one?",
             preferredStyle: .alert
         )
         
@@ -422,8 +422,8 @@ struct BarcodeManagementView: View {
             dismiss()
         })
         
-        alert.addAction(UIAlertAction(title: "Create Bin", style: .default) { _ in
-            let newBin = Bin(name: "New Bin", identifier: code)
+        alert.addAction(UIAlertAction(title: "Create Container", style: .default) { _ in
+            let newBin = Bin(name: "New Container", identifier: code)
             modelContext.insert(newBin)
             try? modelContext.save()
             NotificationCenter.default.post(name: .navigateToBin, object: newBin)
