@@ -65,25 +65,11 @@ struct PersistenceRoot: View {
                 if let marker = PersistenceLoader.v6MigrationMarkerURL {
                     try? FileManager.default.removeItem(at: marker)
                 }
+                if let marker = PersistenceLoader.v7MigrationMarkerURL {
+                    try? FileManager.default.removeItem(at: marker)
+                }
             }
             let container = try PersistenceLoader.makeContainer()
-            #if DEBUG
-            // V4 dual-write soak: surface any drift between the new
-            // `Item.instances` count and the legacy `unallocatedQuantity`
-            // + `binStorages.quantityInBin` total. Drift = a mutation
-            // site bypassed `InventoryMutations` and the V5 cleanup
-            // migration will refuse to drop the legacy fields. Debug-only
-            // so users aren't crashed by an inconsistency in shipping
-            // builds; the V5 willMigrate guard is the production safety net.
-            let report = InventoryConsistency.check(in: container.mainContext)
-            if !report.isEmpty {
-                for drift in report.drifts {
-                    print("⚠️  Dual-write drift on \(drift.itemName): " +
-                          "instances=\(drift.newCount), legacy=\(drift.legacyCount)")
-                }
-                assertionFailure("V4 dual-write drift detected — see console for details.")
-            }
-            #endif
             state = .ready(container)
             // Snapshot a JSON backup right after the container loads.
             // If a future schema migration ever fails to open the
@@ -124,15 +110,17 @@ enum PersistenceLoader {
         // file-copy per launch (cheap; bounded by retention).
         snapshotStoreOnDisk()
 
-        // Bring V5 stores up to V6 shape via sqlite-direct extract →
-        // JSON → wipe → fresh V6 import. Idempotent on the v6 marker
-        // file; no-op once an install is V6-shape. Has to run BEFORE
-        // SwiftData touches the on-disk store, because we don't want
-        // V6 schema to lightweight-migrate a V5 store on its own —
-        // we want our atomic snapshotted path.
+        // Bring V5 stores up to V6 shape, then V6 up to V7 shape, via
+        // sqlite-direct extract → JSON → wipe → fresh import. Each step
+        // is idempotent on its own marker file; no-op once an install
+        // has reached that shape. Has to run BEFORE SwiftData touches
+        // the on-disk store, because we don't want the live schema to
+        // lightweight-migrate anything on its own — we want the atomic
+        // snapshotted path.
         try migrateV5toV6IfNeeded()
+        try migrateV6toV7IfNeeded()
 
-        let schema = Schema(versionedSchema: InventorySchemaV6.self)
+        let schema = Schema(versionedSchema: InventorySchemaV7.self)
         // Local-only store. To enable CloudKit sync later, swap the line
         // below to `.private("iCloud.HW.Inventory")` and complete the
         // manual setup (iCloud capability, container registration, schema
@@ -143,11 +131,12 @@ enum PersistenceLoader {
             allowsSave: true,
             cloudKitDatabase: .none
         )
-        // V6 dropped the V4-era dual-write legacy fields. No
-        // migrationPlan: ancient V1–V4 stores can't lightweight-migrate
-        // here (the frozen classes that anchored those stages were
-        // deleted to dodge Wall #1). Such stores throw on open and
-        // fall through to PersistenceFailureView for backup restore.
+        // V7 dropped `ItemBinStorage` plus `Item.unallocatedQuantity`
+        // and the `binStorages` relationship. No migrationPlan: ancient
+        // V1–V4 stores can't lightweight-migrate here (the frozen
+        // classes that anchored those stages were deleted to dodge
+        // Wall #1). Such stores throw on open and fall through to
+        // PersistenceFailureView for backup restore.
         return try ModelContainer(
             for: schema,
             configurations: [config]
@@ -630,14 +619,3 @@ enum PersistenceLoader {
     }
 }
 
-/// Errors surfaced by the V6→V7 migration path.
-enum V7MigrationError: LocalizedError, Equatable {
-    case notImplemented
-
-    var errorDescription: String? {
-        switch self {
-        case .notImplemented:
-            return "V6→V7 migration is staged but not yet implemented."
-        }
-    }
-}

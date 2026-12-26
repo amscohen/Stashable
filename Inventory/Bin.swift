@@ -90,12 +90,6 @@ final class Bin {
     @Relationship(deleteRule: .nullify, inverse: \ItemInstance.bin)
     var instances: [ItemInstance] = []
 
-    /// DUAL-WRITE LEGACY — kept through V4 lifetime so the V3→V4→V5
-    /// migration path can verify no data was lost. UI must NOT read
-    /// from this; reads go through `instances` above. V5 drops it.
-    @Relationship(deleteRule: .cascade)
-    var itemStorages: [ItemBinStorage] = []
-
     @Relationship(deleteRule: .nullify)
     var tags: [Tag] = []
 

@@ -41,17 +41,13 @@ struct MigrationV6toV7Tests {
         }
     }
 
-    /// Build a populated V6 store under `PersistenceLoader.defaultStoreURL`
-    /// that exercises every legacy datum V7 has to salvage:
-    ///   - An `ItemBinStorage.instanceQRDates` entry whose matching
-    ///     `ItemInstance.qrCode` is nil. The migration should backfill
-    ///     the qrCode onto the matching instance.
-    ///   - A non-empty `ItemBinStorage.notes`. The migration should
-    ///     append it to the parent `Item.notes` with a
-    ///     `"\n\n[notes from <bin>]: …"` prefix.
-    ///   - A plain populated bin with no legacy artifacts, so the
-    ///     base move / add path is also under test.
-    private func seedV6StoreWithLegacyBaggage() throws {
+    /// Build a populated V6 store under `PersistenceLoader.defaultStoreURL`.
+    /// The ItemBinStorage legacy-data salvage is covered independently
+    /// in `InventoryBackupV7UpgradeTests` (which drives
+    /// `InventoryBackupService.replaceAll` with hand-rolled DTOs).
+    /// Here we just verify that Item / Bin / ItemInstance data survives
+    /// the extract → wipe → fresh-container → replay round trip.
+    private func seedV6Store() throws {
         guard let storeURL = PersistenceLoader.defaultStoreURL else {
             throw NSError(domain: "test", code: 0)
         }
@@ -68,18 +64,7 @@ struct MigrationV6toV7Tests {
         let item = Item(name: "Beans", barcode: "100", qrCode: "ITM-1", notes: "already here")
         context.insert(item)
 
-        // Insert two instances into Pantry via the canonical write
-        // path so the mirror fields stay in sync.
         InventoryMutations.add(count: 2, of: item, to: pantry, in: context)
-
-        // Grab the storage row the add() call just upserted and
-        // pollute it with legacy baggage we expect V7 to salvage.
-        let storages = (try? context.fetch(FetchDescriptor<ItemBinStorage>())) ?? []
-        if let storage = storages.first(where: { $0.item === item && $0.bin === pantry }) {
-            storage.notes = "Keep away from moisture"
-            // instanceQRDates entry with no matching instance qrCode.
-            storage.instanceQRDates = ["SALVAGE-ME-QR": Date()]
-        }
 
         try context.save()
     }
@@ -104,7 +89,7 @@ struct MigrationV6toV7Tests {
     @Test("v7 marker present → no-op (no error, no side effects)")
     func markerPresentIsNoOp() throws {
         let env = try TempEnv()
-        try seedV6StoreWithLegacyBaggage()
+        try seedV6Store()
         let marker = try #require(PersistenceLoader.v7MigrationMarkerURL)
         try Data("already migrated".utf8).write(to: marker)
         let storeURL = try #require(PersistenceLoader.defaultStoreURL)
@@ -119,10 +104,10 @@ struct MigrationV6toV7Tests {
         _ = env
     }
 
-    @Test("V6 store with legacy baggage migrates: marker written, qrCode backfilled, storage.notes salvaged into Item.notes")
+    @Test("V6 store migrates: marker written, pre-migration JSON snapshot taken, data survives")
     func happyPath() throws {
         let env = try TempEnv()
-        try seedV6StoreWithLegacyBaggage()
+        try seedV6Store()
 
         try PersistenceLoader.migrateV6toV7IfNeeded()
 
@@ -144,29 +129,19 @@ struct MigrationV6toV7Tests {
         #expect(items.count == 1)
         let beans = try #require(items.first)
         #expect(beans.name == "Beans")
-
-        // Salvaged storage.notes appended to Item.notes.
         #expect(beans.notes.contains("already here"),
                 "pre-existing Item.notes should be preserved")
-        #expect(beans.notes.contains("Keep away from moisture"),
-                "storage.notes should be salvaged into Item.notes")
-        #expect(beans.notes.contains("Pantry"),
-                "salvage prefix should name the source bin")
 
-        // Instances intact, QR backfilled on exactly one unit.
         let instances = try context.fetch(FetchDescriptor<ItemInstance>())
         #expect(instances.count == 2)
         #expect(instances.allSatisfy { $0.bin?.name == "Pantry" })
-        let qrs = instances.compactMap(\.qrCode)
-        #expect(qrs.contains("SALVAGE-ME-QR"),
-                "legacy instanceQRDates entry should be backfilled onto an instance's qrCode")
         _ = env
     }
 
     @Test("Idempotent: second call after success is a no-op")
     func idempotentOnSecondCall() throws {
         let env = try TempEnv()
-        try seedV6StoreWithLegacyBaggage()
+        try seedV6Store()
 
         try PersistenceLoader.migrateV6toV7IfNeeded()
         let preURL = try #require(PersistenceLoader.preV7MigrationJSONURL)

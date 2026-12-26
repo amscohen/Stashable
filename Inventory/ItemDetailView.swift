@@ -955,11 +955,6 @@ struct ItemDetailView: View {
                 InventoryMutations.add(
                     count: toBin, of: existing, to: bin, in: modelContext, dateAdded: dateAdded
                 )
-                if let storage = existing.binStorages.first(where: {
-                    $0.bin?.persistentModelID == bin.persistentModelID
-                }) {
-                    storage.dateAdded = dateAdded
-                }
             }
             let remaining = draftQty - toBin
             if remaining > 0 {
@@ -1098,11 +1093,6 @@ struct ItemDetailView: View {
             if toAdd > 0 {
                 InventoryMutations.add(count: toAdd, of: item, to: selectedBin, in: modelContext, dateAdded: dateAdded)
             }
-            if let storage = item.binStorages.first(where: {
-                $0.bin?.persistentModelID == selectedBin.persistentModelID
-            }) {
-                storage.dateAdded = dateAdded
-            }
         }
 
         try? modelContext.save()
@@ -1141,8 +1131,6 @@ struct ItemDetailView: View {
     
     private func deleteItem() {
         item.resolveFaultsForDeletion()
-        // Item.instances cascades; Item.binStorages also cascades.
-        // SwiftData handles both children on delete.
         modelContext.delete(item)
         try? modelContext.save()
         dismiss()
@@ -1351,5 +1339,5 @@ struct NewBinView: View {
 
 #Preview {
     ItemDetailView()
-        .modelContainer(for: [Item.self, FoodItem.self, Bin.self, ItemBinStorage.self], inMemory: true)
+        .modelContainer(for: [Item.self, FoodItem.self, Bin.self], inMemory: true)
 }

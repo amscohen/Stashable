@@ -49,15 +49,10 @@ enum InventorySchemaV7: VersionedSchema {
     static var versionIdentifier = Schema.Version(7, 0, 0)
 
     static var models: [any PersistentModel.Type] {
-        // While V7 is being staged, this references the same live
-        // classes as V6. After the cleanup pass, `ItemBinStorage` will
-        // be removed from this list (the model file will also be
-        // deleted) and the live `Item` class will reach its V7 shape.
         [
             Item.self,
             FoodItem.self,
             Bin.self,
-            ItemBinStorage.self,
             ItemInstance.self,
             CustomUnit.self,
             Tag.self,

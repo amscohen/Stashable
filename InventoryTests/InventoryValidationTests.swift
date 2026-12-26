@@ -104,46 +104,31 @@ struct ValidationTests {
         #expect(specialBin.identifier == "BIN-001_A")
     }
 
-    @Test("Quantity additions land on the new shape and the legacy fields together")
+    @Test("Quantity additions mint the expected number of instances")
     func quantityValidation() async throws {
         let container = try TestUtilities.makeContainer()
         let context = container.mainContext
 
-        // Positive quantity through the helper.
         let positiveItem = Item(name: "Positive")
         context.insert(positiveItem)
         InventoryMutations.add(count: 5, of: positiveItem, to: nil, in: context)
-        #expect(positiveItem.unallocatedQuantity == 5)
+        #expect(positiveItem.unallocatedInstanceCount == 5)
         #expect(positiveItem.totalQuantity == 5)
         #expect(positiveItem.instances.count == 5)
 
-        // Zero is a no-op.
         let zeroItem = Item(name: "Zero")
         context.insert(zeroItem)
         InventoryMutations.add(count: 0, of: zeroItem, to: nil, in: context)
-        #expect(zeroItem.unallocatedQuantity == 0)
+        #expect(zeroItem.unallocatedInstanceCount == 0)
         #expect(zeroItem.totalQuantity == 0)
         #expect(zeroItem.instances.isEmpty)
 
-        // Negative is also a no-op (helper guards `count > 0`).
         let negativeItem = Item(name: "Negative")
         context.insert(negativeItem)
         InventoryMutations.add(count: -1, of: negativeItem, to: nil, in: context)
-        #expect(negativeItem.unallocatedQuantity == 0)
+        #expect(negativeItem.unallocatedInstanceCount == 0)
         #expect(negativeItem.totalQuantity == 0)
         #expect(negativeItem.instances.isEmpty)
-    }
-
-    @Test("Storage quantity validation")
-    func storageQuantityValidation() async throws {
-        let normalStorage = ItemBinStorage(quantityInBin: 10)
-        #expect(normalStorage.quantityInBin == 10)
-
-        let zeroStorage = ItemBinStorage(quantityInBin: 0)
-        #expect(zeroStorage.quantityInBin == 0)
-
-        let negativeStorage = ItemBinStorage(quantityInBin: -5)
-        #expect(negativeStorage.quantityInBin == -5)
     }
 
     @Test("Tag name validation")
@@ -241,13 +226,13 @@ struct EdgeCaseTests {
         context.insert(bin)
 
         InventoryMutations.add(count: 1_000, of: item, to: nil, in: context)
-        #expect(item.unallocatedQuantity == 1_000)
+        #expect(item.unallocatedInstanceCount == 1_000)
         #expect(item.totalQuantity == 1_000)
 
         // Move half into a bin.
         InventoryMutations.moveUnallocated(count: 500, of: item, to: bin, in: context)
         #expect(item.quantityInBins == 500)
-        #expect(item.unallocatedQuantity == 500)
+        #expect(item.unallocatedInstanceCount == 500)
         #expect(item.totalQuantity == 1_000)
     }
 
@@ -263,8 +248,5 @@ struct EdgeCaseTests {
         let bin = Bin(name: longName, notes: longNotes)
         #expect(bin.name == longName)
         #expect(bin.notes == longNotes)
-
-        let storage = ItemBinStorage(quantityInBin: 1, notes: longNotes)
-        #expect(storage.notes == longNotes)
     }
 }

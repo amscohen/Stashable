@@ -20,5 +20,5 @@ struct ContentView: View {
 
 #Preview {
     ContentView()
-        .modelContainer(for: [Item.self, Bin.self, ItemBinStorage.self], inMemory: true)
+        .modelContainer(for: [Item.self, Bin.self], inMemory: true)
 }

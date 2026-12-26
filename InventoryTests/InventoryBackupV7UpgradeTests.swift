@@ -36,8 +36,7 @@ struct InventoryBackupV7UpgradeTests {
     private func makeContainer() throws -> ModelContainer {
         let schema = Schema([
             Item.self, FoodItem.self, Bin.self,
-            ItemBinStorage.self, ItemInstance.self,
-            CustomUnit.self, Tag.self,
+            ItemInstance.self, CustomUnit.self, Tag.self,
         ])
         let config = ModelConfiguration(
             schema: schema, isStoredInMemoryOnly: true,

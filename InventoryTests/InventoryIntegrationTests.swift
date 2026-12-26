@@ -11,8 +11,7 @@ import Foundation
 struct InventoryIntegrationTests {
 
     /// Local helper. The shared `TestUtilities.makeContainer` covers the
-    /// V4 schema (Item, FoodItem, Bin, ItemBinStorage, ItemInstance,
-    /// CustomUnit, Tag) so relationship inverses resolve correctly.
+    /// V7 schema (Item, FoodItem, Bin, ItemInstance, CustomUnit, Tag).
     func createTestContainer() throws -> ModelContainer {
         try TestUtilities.makeContainer()
     }
@@ -33,18 +32,12 @@ struct InventoryIntegrationTests {
 
         #expect(item.totalQuantity == 10)
         #expect(item.quantityInBins == 7)
-        #expect(item.unallocatedQuantity == 3)
+        #expect(item.unallocatedInstanceCount == 3)
         #expect(item.isInBins == true)
         #expect(item.binCount == 1)
 
         #expect(bin.totalItems == 7)
         #expect(bin.itemCount == 1)
-
-        // Legacy storage row also reflects 7 — dual-write invariant.
-        let storage = item.binStorages.first
-        #expect(storage?.item === item)
-        #expect(storage?.bin === bin)
-        #expect(storage?.quantityInBin == 7)
 
         try context.save()
     }
@@ -113,12 +106,12 @@ struct InventoryIntegrationTests {
 
         #expect(item1.totalQuantity == 15)
         #expect(item1.quantityInBins == 8)
-        #expect(item1.unallocatedQuantity == 7)
+        #expect(item1.unallocatedInstanceCount == 7)
         #expect(item1.binCount == 2)
 
         #expect(item2.totalQuantity == 8)
         #expect(item2.quantityInBins == 2)
-        #expect(item2.unallocatedQuantity == 6)
+        #expect(item2.unallocatedInstanceCount == 6)
         #expect(item2.binCount == 1)
 
         #expect(binA.totalItems == 7) // 5 + 2
@@ -171,34 +164,30 @@ struct InventoryIntegrationTests {
         InventoryMutations.add(count: 20, of: item, to: nil, in: context)
 
         #expect(item.totalQuantity == 20)
-        #expect(item.unallocatedQuantity == 20)
+        #expect(item.unallocatedInstanceCount == 20)
         #expect(item.quantityInBins == 0)
 
         // Move 8 units from unallocated → bin.
         InventoryMutations.moveUnallocated(count: 8, of: item, to: bin, in: context)
         #expect(item.totalQuantity == 20)
-        #expect(item.unallocatedQuantity == 12)
+        #expect(item.unallocatedInstanceCount == 12)
         #expect(item.quantityInBins == 8)
 
         // Move another 3 units into the same bin.
         InventoryMutations.moveUnallocated(count: 3, of: item, to: bin, in: context)
         #expect(item.totalQuantity == 20)
-        #expect(item.unallocatedQuantity == 9)
+        #expect(item.unallocatedInstanceCount == 9)
         #expect(item.quantityInBins == 11)
         #expect(item.binCount == 1)
 
         #expect(bin.totalItems == 11)
         #expect(bin.itemCount == 1)
 
-        // Dual-write: legacy storage row matches the new shape.
-        let storage = item.binStorages.first
-        #expect(storage?.quantityInBin == 11)
-
         try context.save()
     }
 
-    @Test("Dual-write consistency holds across an add/remove cycle")
-    func dualWriteConsistency() async throws {
+    @Test("Add/remove cycle leaves instance-based rollups consistent")
+    func addRemoveCycle() async throws {
         let container = try createTestContainer()
         let context = container.mainContext
 
@@ -216,10 +205,9 @@ struct InventoryIntegrationTests {
         try context.save()
 
         // 2 in bin, 2 unallocated; 4 total.
-        #expect(item.unallocatedQuantity == 2)
+        #expect(item.unallocatedInstanceCount == 2)
         #expect(item.quantityInBins == 2)
         #expect(item.totalQuantity == 4)
         #expect(item.instances.count == 4)
-        #expect(item.binStorages.first?.quantityInBin == 2)
     }
 }

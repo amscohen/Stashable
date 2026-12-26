@@ -26,11 +26,7 @@ struct BarcodePrintView: View {
     @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
 
-    // Optional context: when provided, an instance QR is minted and
-    // persisted on the storage so scanning a printed per-bin label
-    // identifies the specific physical unit.
     var contextItem: Item? = nil
-    var contextStorage: ItemBinStorage? = nil
     /// Set when printing a label for a storage container itself (not an
     /// item). Used to seed the default title with the container's name.
     var contextBin: Bin? = nil
@@ -71,38 +67,20 @@ struct BarcodePrintView: View {
     /// Seed `editableQR` from the best available QR source.
     init(
         contextItem: Item? = nil,
-        contextStorage: ItemBinStorage? = nil,
         contextBin: Bin? = nil,
         contextInstance: ItemInstance? = nil,
         qrText: String
     ) {
         self.contextItem = contextItem
-        self.contextStorage = contextStorage
         self.contextBin = contextBin
         self.contextInstance = contextInstance
         self.qrText = qrText
 
-        // Prefer any existing per-instance QR for this (item, bin) >
-        // item-level QR > the explicit parameter. Reads from the new
-        // ItemInstance.qrCode shape; falls back to the legacy
-        // instanceQRDates map until V5 drops it.
+        // Prefer the explicit instance QR > item-level QR > the
+        // supplied `qrText` parameter.
         let seeded: String = {
             if let qr = contextInstance?.qrCode, !qr.isEmpty {
                 return qr
-            }
-            if let storage = contextStorage,
-               let item = storage.item, let bin = storage.bin {
-                let mostRecent = item.instances
-                    .filter {
-                        $0.bin?.persistentModelID == bin.persistentModelID && $0.qrCode != nil
-                    }
-                    .max(by: { $0.dateAdded < $1.dateAdded })
-                if let qr = mostRecent?.qrCode { return qr }
-                // Legacy fallback — drained by V5 cleanup.
-                if let legacy = storage.instanceQRDates
-                    .sorted(by: { $0.value > $1.value }).first?.key {
-                    return legacy
-                }
             }
             if let item = contextItem, let itemQR = item.qrCode, !itemQR.isEmpty {
                 return itemQR
@@ -258,38 +236,6 @@ struct BarcodePrintView: View {
                 return
             }
 
-            // Mint + persist a per-instance QR for the storage context
-            // if no labeled instance exists yet. Promotes an unlabeled
-            // instance via InventoryMutations.setQRCode so the legacy
-            // instanceQRDates map stays in sync with the new shape.
-            guard let storage = contextStorage,
-                  let item = storage.item,
-                  let bin = storage.bin else { return }
-
-            let alreadyLabeled = item.instances.contains {
-                $0.bin?.persistentModelID == bin.persistentModelID && $0.qrCode != nil
-            }
-            if !alreadyLabeled {
-                let unlabeled = item.instances.first {
-                    $0.bin?.persistentModelID == bin.persistentModelID && $0.qrCode == nil
-                }
-                let target: ItemInstance
-                if let unlabeled {
-                    target = unlabeled
-                } else {
-                    // Storage row has no instances at all — extreme edge
-                    // case (would mean dual-write drift). Mint a fresh
-                    // instance so the label has a real referent.
-                    target = InventoryMutations
-                        .add(count: 1, of: item, to: bin, in: modelContext)
-                        .first ?? ItemInstance(item: item, bin: bin)
-                }
-                let newQR = BarcodeGenerator.shared.generateUniqueBarcode(prefix: "QR")
-                InventoryMutations.setQRCode(newQR, on: target)
-                editableQR = newQR
-                date = target.dateAdded
-                try? modelContext.save()
-            }
         }
     }
 
@@ -306,11 +252,6 @@ struct BarcodePrintView: View {
             return item.name
         }
         if let item = contextItem { return item.name }
-        if let storage = contextStorage,
-           let binName = storage.bin?.name,
-           let itemName = storage.item?.name {
-            return "\(itemName) – \(binName)"
-        }
         if let bin = contextBin { return bin.name }
         return ""
     }

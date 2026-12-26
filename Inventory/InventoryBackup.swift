@@ -194,7 +194,6 @@ enum InventoryBackupService {
         let items = try context.fetch(FetchDescriptor<Item>())
         let bins = try context.fetch(FetchDescriptor<Bin>())
         let tags = try context.fetch(FetchDescriptor<Tag>())
-        let storages = try context.fetch(FetchDescriptor<ItemBinStorage>())
         let instances = try context.fetch(FetchDescriptor<ItemInstance>())
         let customUnits = try context.fetch(FetchDescriptor<CustomUnit>())
 
@@ -240,7 +239,7 @@ enum InventoryBackupService {
                 weight: item.weight,
                 photosBase64: item.photos.map { $0.base64EncodedString() },
                 notes: item.notes,
-                unallocatedQuantity: item.unallocatedQuantity,
+                unallocatedQuantity: 0,
                 lastLocationPhotoBase64: item.lastLocationPhoto?.base64EncodedString(),
                 thumbnailIndex: item.thumbnailIndex,
                 timestamp: item.timestamp,
@@ -253,17 +252,10 @@ enum InventoryBackupService {
             )
         }
 
-        let storageDTOs = storages.map { s in
-            ItemBinStorageDTO(
-                quantityInBin: s.quantityInBin,
-                timestamp: s.timestamp,
-                dateAdded: s.dateAdded,
-                notes: s.notes,
-                itemID: s.item.flatMap { itemIndex[$0.persistentModelID] },
-                binID: s.bin.flatMap { binIndex[$0.persistentModelID] },
-                instanceQRDates: s.instanceQRDates
-            )
-        }
+        // V7 no longer stores `ItemBinStorage` rows. Backup DTOs keep
+        // the field for backward-shape compat (older readers still
+        // decode files produced by this build).
+        let storageDTOs: [ItemBinStorageDTO] = []
 
         let instanceDTOs = instances.enumerated().map { idx, inst in
             ItemInstanceDTO(
@@ -323,7 +315,6 @@ enum InventoryBackupService {
         // storage rows) so their cascades don't churn during parent
         // deletion. Custom units are independent — order doesn't matter.
         try deleteAll(ItemInstance.self, from: context)
-        try deleteAll(ItemBinStorage.self, from: context)
         try deleteAll(Item.self, from: context)
         try deleteAll(Bin.self, from: context)
         try deleteAll(Tag.self, from: context)
@@ -408,11 +399,10 @@ enum InventoryBackupService {
                 item.defaultMeasurement = parsed
             }
 
-            // Restore the legacy unallocatedQuantity bookkeeping field
-            // directly. The matching ItemInstance rows are created
-            // below — either from explicit DTOs (v2) or by exploding
-            // the storage data (v1).
-            item.unallocatedQuantity = dto.unallocatedQuantity
+            // `dto.unallocatedQuantity` is legacy bookkeeping that's
+            // no longer live — V7 drops `Item.unallocatedQuantity`.
+            // The matching ItemInstance rows are created below (either
+            // from explicit DTOs or synthesized from legacy storages).
 
             // V3 fields with v2 fallback. v3 backups carry the V5
             // attributes directly. v2 backups predate them — lift any
@@ -432,20 +422,9 @@ enum InventoryBackupService {
             itemByID[dto.id] = item
         }
 
-        // Storage join records: legacy bookkeeping. Every backup format
-        // emits these; we restore them as-is.
-        for dto in backup.itemBinStorages {
-            let storage = ItemBinStorage(
-                quantityInBin: dto.quantityInBin,
-                item: dto.itemID.flatMap { itemByID[$0] },
-                bin: dto.binID.flatMap { binByID[$0] },
-                notes: dto.notes,
-                instanceQRDates: dto.instanceQRDates
-            )
-            storage.timestamp = dto.timestamp
-            storage.dateAdded = dto.dateAdded ?? dto.timestamp
-            context.insert(storage)
-        }
+        // `backup.itemBinStorages` carries legacy per-bin bookkeeping
+        // that V7 dropped. The qrCode-salvage pass below reads it; we
+        // do not materialize `ItemBinStorage` rows.
 
         // Instance rows. Two paths:
         //   v2 → restore from explicit DTOs.

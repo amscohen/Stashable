@@ -88,27 +88,6 @@ struct BarcodeResolverTests {
         #expect(hit.persistentModelID == item.persistentModelID)
     }
 
-    @Test("Legacy instanceQRDates map resolves to .item")
-    func legacyMapMatch() throws {
-        let ctx = try makeContext()
-        let item = Item(name: "Thing")
-        ctx.insert(item)
-        let bin = Bin(name: "A", identifier: "BIN-A")
-        ctx.insert(bin)
-        let storage = ItemBinStorage(
-            quantityInBin: 0,
-            item: item,
-            bin: bin,
-            instanceQRDates: ["LEGACY-QR": Date()]
-        )
-        ctx.insert(storage)
-
-        guard case .item(let hit) = BarcodeResolver.resolve("LEGACY-QR", items: [item], bins: [bin]) else {
-            Issue.record("Expected .item match via instanceQRDates"); return
-        }
-        #expect(hit.persistentModelID == item.persistentModelID)
-    }
-
     @Test("Manufacturer barcode resolves to .item")
     func manufacturerBarcodeMatch() throws {
         let ctx = try makeContext()
@@ -150,50 +129,21 @@ struct BarcodeResolverTests {
         }
     }
 
-    @Test("Item QR wins over colliding legacy instanceQRDates entry")
-    func itemQRBeatsLegacyMap() throws {
+    @Test("Item QR wins over colliding manufacturer barcode")
+    func itemQRBeatsBarcode() throws {
         let ctx = try makeContext()
-        let item = Item(name: "Thing", qrCode: "COLLIDE")
-        ctx.insert(item)
-        let bin = Bin(name: "A", identifier: "BIN-A")
-        ctx.insert(bin)
-        let storage = ItemBinStorage(
-            quantityInBin: 0, item: item, bin: bin,
-            instanceQRDates: ["COLLIDE": Date()]
-        )
-        ctx.insert(storage)
-
-        if case .item(let hit) = BarcodeResolver.resolve("COLLIDE", items: [item], bins: [bin]) {
-            #expect(hit.persistentModelID == item.persistentModelID)
-        } else {
-            Issue.record("Item.qrCode should outrank instanceQRDates on a collision")
-        }
-    }
-
-    @Test("Legacy map wins over colliding barcode")
-    func legacyMapBeatsBarcode() throws {
-        let ctx = try makeContext()
-        let bin = Bin(name: "A", identifier: "BIN-A")
-        ctx.insert(bin)
-
-        // Item A owns the legacy QR entry.
-        let a = Item(name: "A")
+        // Item A has qrCode "COLLIDE".
+        let a = Item(name: "A", qrCode: "COLLIDE")
         ctx.insert(a)
-        let storage = ItemBinStorage(
-            quantityInBin: 0, item: a, bin: bin,
-            instanceQRDates: ["COLLIDE": Date()]
-        )
-        ctx.insert(storage)
-
-        // Item B has the same code as its external barcode.
+        // Item B's manufacturer barcode also says "COLLIDE".
         let b = Item(name: "B", barcode: "COLLIDE")
         ctx.insert(b)
 
-        guard case .item(let hit) = BarcodeResolver.resolve("COLLIDE", items: [a, b], bins: [bin]) else {
+        guard case .item(let hit) = BarcodeResolver.resolve("COLLIDE", items: [a, b], bins: []) else {
             Issue.record("Expected .item match"); return
         }
         #expect(hit.persistentModelID == a.persistentModelID,
-                "Legacy per-unit map should outrank manufacturer barcode")
+                "Item.qrCode should outrank manufacturer barcode")
     }
 
     @Test("Manufacturer barcode wins over colliding bin identifier")

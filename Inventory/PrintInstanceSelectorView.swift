@@ -7,18 +7,16 @@
 //  them into the shared `LabelPrintQueue`.
 //
 //  Three entry points share this view:
-//    - `.bin(Bin)`    — every item stored in the bin, grouped by item.
-//    - `.item(Item)`  — every bin that holds some of this item.
-//    - `.storage(ItemBinStorage)` — a single item-in-bin row (legacy
-//      caller; resolves to the corresponding (item, bin) group).
+//    - `.bin(Bin)`                   — every item stored in the bin, grouped by item.
+//    - `.item(Item)`                 — every bin that holds some of this item.
+//    - `.itemInBin(Item, Bin)`       — a single (item, bin) group.
 //
 //  Selection model per group:
 //    - Already-labeled instances (`ItemInstance.qrCode != nil`) appear
 //      as toggle rows so the user can reprint specific physical labels.
 //    - A stepper mints N new QRs by promoting unlabeled instances first
 //      and adding fresh ones if not enough exist. All routes through
-//      `InventoryMutations.setQRCode` so the legacy `instanceQRDates`
-//      map stays in sync during the V4 dual-write window.
+//      `InventoryMutations.setQRCode`.
 //
 
 import SwiftUI
@@ -28,7 +26,7 @@ struct PrintInstanceSelectorView: View {
     enum Source {
         case bin(Bin)
         case item(Item)
-        case storage(ItemBinStorage)
+        case itemInBin(item: Item, bin: Bin)
     }
 
     let source: Source
@@ -70,8 +68,7 @@ struct PrintInstanceSelectorView: View {
                 guard let bin = entry.bin else { return nil }
                 return InstanceGroup(item: item, bin: bin, instances: entry.instances)
             }
-        case .storage(let s):
-            guard let item = s.item, let bin = s.bin else { return [] }
+        case .itemInBin(let item, let bin):
             let matching = item.instances.filter {
                 $0.bin?.persistentModelID == bin.persistentModelID
             }
@@ -83,10 +80,8 @@ struct PrintInstanceSelectorView: View {
         switch source {
         case .bin(let b): return "Print — \(b.name)"
         case .item(let i): return "Print — \(i.name)"
-        case .storage(let s):
-            let item = s.item?.name ?? "Item"
-            let bin = s.bin?.name ?? "Bin"
-            return "\(item) in \(bin)"
+        case .itemInBin(let item, let bin):
+            return "\(item.name) in \(bin.name)"
         }
     }
 

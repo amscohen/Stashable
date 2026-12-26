@@ -78,16 +78,16 @@ enum InventorySchemaV6: VersionedSchema {
     static var versionIdentifier = Schema.Version(6, 0, 0)
 
     static var models: [any PersistentModel.Type] {
-        // While V6 is being staged, this references the same live
-        // classes as V5. After the A5 cleanup pass, `ItemBinStorage`
-        // will be removed from this list (the model file will also
-        // be deleted) and the live Item / Bin classes will reach
-        // their V6 shape.
+        // V6 is a frozen version identifier for the stored V6 marker
+        // file; its live classes have already shed `ItemBinStorage`
+        // in the V7 cleanup pass. Users with a V6 store on disk still
+        // migrate through `SqliteV5Extractor` (V6 is V5-shape on
+        // disk), which reads the raw ZITEMBINSTORAGE table with no
+        // help from this list.
         [
             Item.self,
             FoodItem.self,
             Bin.self,
-            ItemBinStorage.self,
             ItemInstance.self,
             CustomUnit.self,
             Tag.self,

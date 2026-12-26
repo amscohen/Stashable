@@ -530,5 +530,5 @@ struct BackupSettingsView: View {
 
 #Preview {
     BackupSettingsView()
-        .modelContainer(for: [Item.self, Bin.self, Tag.self, ItemBinStorage.self, ItemInstance.self, CustomUnit.self], inMemory: true)
+        .modelContainer(for: [Item.self, Bin.self, Tag.self, ItemInstance.self, CustomUnit.self], inMemory: true)
 }

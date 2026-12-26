@@ -6,10 +6,7 @@
 //  yet. Reached from the Print sub-tab of `BarcodeManagementView`.
 //  Multi-select rows, then either drop the resulting labels into the
 //  shared `LabelPrintQueue` or open the queue and print immediately.
-//
-//  Minting routes through `InventoryMutations.setQRCode` so the V4
-//  legacy `ItemBinStorage.instanceQRDates` map stays in sync with the
-//  new `ItemInstance.qrCode` shape.
+//  Minting routes through `InventoryMutations.setQRCode`.
 //
 
 import SwiftUI
@@ -181,10 +178,9 @@ struct UnlabeledInstancesView: View {
         }
     }
 
-    /// Mints a fresh QR for each selected instance (via the dual-write
-    /// helper so legacy `instanceQRDates` is updated too) and returns
-    /// the corresponding `LabelJob` list. Runs `modelContext.save()`
-    /// once after all mutations.
+    /// Mints a fresh QR for each selected instance and returns the
+    /// corresponding `LabelJob` list. Runs `modelContext.save()` once
+    /// after all mutations.
     private func buildJobs() -> [LabelJob] {
         var jobs: [LabelJob] = []
         for inst in instances where selected.contains(inst.persistentModelID) {

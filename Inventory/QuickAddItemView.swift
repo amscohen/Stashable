@@ -170,5 +170,5 @@ struct QuickAddItemView: View {
 
 #Preview {
     QuickAddItemView()
-        .modelContainer(for: [Item.self, FoodItem.self, Bin.self, ItemBinStorage.self], inMemory: true)
+        .modelContainer(for: [Item.self, FoodItem.self, Bin.self], inMemory: true)
 }

@@ -235,12 +235,8 @@ struct BinListView: View {
 
     private func performContainerDeletion(_ container: Bin) {
         withAnimation {
-            // Drop the item allocations — items themselves are preserved
-            // (their unallocated quantity grows by whatever was in this
-            // container is NOT handled here; existing behavior mirrored).
-            for storage in container.itemStorages {
-                modelContext.delete(storage)
-            }
+            // Bin.instances has `.nullify`, so its units fall back to
+            // unallocated — items themselves are preserved.
             modelContext.delete(container)
         }
     }

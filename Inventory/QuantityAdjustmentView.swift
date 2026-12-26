@@ -167,22 +167,8 @@ struct QuantityAdjustmentView: View {
                 )
                 for inst in added { inst.dateAdded = adjustmentDate }
             }
-            // Mirror onto legacy storage.dateAdded.
-            if let storage = item.binStorages.first(where: {
-                $0.bin?.persistentModelID == bin.persistentModelID
-            }) {
-                storage.dateAdded = adjustmentDate
-            }
         } else if delta < 0 {
             InventoryMutations.remove(count: -delta, of: item, from: bin, in: modelContext)
-            // Drop the now-empty legacy storage row so the bin disappears
-            // from the picker UI.
-            if newValue == 0,
-               let storage = item.binStorages.first(where: {
-                   $0.bin?.persistentModelID == bin.persistentModelID
-               }) {
-                modelContext.delete(storage)
-            }
         }
         try? modelContext.save()
         checkForZeroQuantity()
@@ -202,8 +188,6 @@ struct QuantityAdjustmentView: View {
 
     private func deleteItem() {
         item.resolveFaultsForDeletion()
-        // Cascade rules on Item.instances and Item.binStorages handle
-        // both the new and legacy children.
         modelContext.delete(item)
         try? modelContext.save()
         onQuantityChange?()
@@ -443,15 +427,7 @@ private struct QuickAddQuantitySheet: View {
             dateAdded: dateAdded
         )
 
-        // Mirror the legacy date stamps so the V4 dual-write stays
-        // consistent with the V3 behavior tests assume.
-        if let bin = selectedBin {
-            if let storage = item.binStorages.first(where: {
-                $0.bin?.persistentModelID == bin.persistentModelID
-            }) {
-                storage.dateAdded = dateAdded
-            }
-        } else {
+        if selectedBin == nil {
             item.dateAdded = dateAdded
         }
 
@@ -468,9 +444,7 @@ private struct QuickAddQuantitySheet: View {
     }
 
     /// Mint `count` new per-instance QRs (one per freshly-added
-    /// `ItemInstance`) and enqueue a print job for each. Going through
-    /// `InventoryMutations.setQRCode` keeps the legacy
-    /// `instanceQRDates` map in sync with the new `ItemInstance.qrCode`.
+    /// `ItemInstance`) and enqueue a print job for each.
     private func enqueueInstanceLabels(for instances: [ItemInstance], bin: Bin) {
         let title = "\(item.name) – \(bin.name)"
         for inst in instances {
@@ -533,7 +507,7 @@ private struct ContainerScannerSheet: View {
 
 #Preview {
     let config = ModelConfiguration(isStoredInMemoryOnly: true)
-    let container = try! ModelContainer(for: Item.self, Bin.self, ItemBinStorage.self, configurations: config)
+    let container = try! ModelContainer(for: Item.self, Bin.self, configurations: config)
 
     let item = Item(name: "Sample Item")
     container.mainContext.insert(item)

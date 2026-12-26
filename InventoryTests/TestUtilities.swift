@@ -167,30 +167,23 @@ struct TestUtilities {
         tags[6].items.append(items[4])
     }
 
-    /// Validates test data integrity. Now also asserts that the new
-    /// (`instances`) and legacy (`unallocatedQuantity` + storage sums)
-    /// shapes agree — a regression here means a mutation site bypassed
-    /// `InventoryMutations` and dual-write is drifting.
+    /// Validates test data integrity by sanity-checking the
+    /// instance-based rollups against each other.
     static func validateTestData(items: [Item], bins: [Bin], tags: [Tag]) -> Bool {
         var isValid = true
 
         for item in items {
-            let legacyTotal = item.unallocatedQuantity + item.quantityInBins
-            if item.totalQuantity != legacyTotal {
-                print("❌ Item '\(item.name)' total mismatch: instances=\(item.totalQuantity), legacy=\(legacyTotal)")
-                isValid = false
-            }
-            let unallocatedFromInstances = item.instances.lazy.filter { $0.bin == nil }.count
-            if unallocatedFromInstances != item.unallocatedQuantity {
-                print("❌ Item '\(item.name)' dual-write drift: instances unallocated=\(unallocatedFromInstances), legacy=\(item.unallocatedQuantity)")
+            let unallocated = item.instances.lazy.filter { $0.bin == nil && $0.isActive }.count
+            if item.totalQuantity != unallocated + item.quantityInBins {
+                print("❌ Item '\(item.name)' rollup mismatch: totalQuantity=\(item.totalQuantity), unallocated=\(unallocated), quantityInBins=\(item.quantityInBins)")
                 isValid = false
             }
         }
 
         for bin in bins {
-            let legacyTotal = bin.itemStorages.reduce(0) { $0 + $1.quantityInBin }
-            if bin.totalItems != legacyTotal {
-                print("❌ Bin '\(bin.name)' total mismatch: instances=\(bin.totalItems), legacy=\(legacyTotal)")
+            let viaInstances = bin.instances.lazy.filter { $0.isActive }.count
+            if bin.totalItems != viaInstances {
+                print("❌ Bin '\(bin.name)' rollup mismatch: totalItems=\(bin.totalItems), active instances=\(viaInstances)")
                 isValid = false
             }
         }

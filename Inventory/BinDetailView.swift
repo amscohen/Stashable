@@ -316,16 +316,9 @@ struct BinDetailView: View {
     private func deleteContainer() {
         guard let container = bin else { return }
         // Bin.instances has a `.nullify` rule, so SwiftData orphans
-        // every instance (instance.bin = nil) on container delete.
-        // Mirror that into the legacy bookkeeping: each storage's
-        // quantity moves back into the parent item's unallocated count
-        // before the storage row is cascade-deleted by Bin.itemStorages.
-        for storage in container.itemStorages {
-            if let item = storage.item {
-                item.unallocatedQuantity += storage.quantityInBin
-            }
-            modelContext.delete(storage)
-        }
+        // every instance (instance.bin = nil) on container delete —
+        // the units land unallocated and remain visible in the item's
+        // Manage Units sheet.
         modelContext.delete(container)
         try? modelContext.save()
         dismiss()

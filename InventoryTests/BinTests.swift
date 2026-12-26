@@ -16,7 +16,6 @@ struct BinTests {
         #expect(bin.location == "")
         #expect(bin.notes == "")
         #expect(bin.locationPhoto == nil)
-        #expect(bin.itemStorages.isEmpty)
         #expect(bin.instances.isEmpty)
         #expect(bin.tags.isEmpty)
     }

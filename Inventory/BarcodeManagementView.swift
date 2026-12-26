@@ -499,7 +499,7 @@ extension Notification.Name {
 
 #Preview {
     let config = ModelConfiguration(isStoredInMemoryOnly: true)
-    let container = try! ModelContainer(for: Item.self, Bin.self, ItemBinStorage.self, Tag.self, configurations: config)
+    let container = try! ModelContainer(for: Item.self, Bin.self, Tag.self, configurations: config)
     
     // Add sample data
     let item = Item(name: "Sample Item", barcode: "123456789012")

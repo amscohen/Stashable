@@ -14,14 +14,10 @@ struct ItemTests {
         #expect(item.name == "Test Item")
         #expect(item.barcode == nil)
         #expect(item.notes == "")
-        // V4: quantity starts at zero on a freshly-constructed item.
-        // Real units are added via InventoryMutations.add after insert.
-        #expect(item.unallocatedQuantity == 0)
         #expect(item.totalQuantity == 0)
         #expect(item.instances.isEmpty)
         #expect(item.photos.isEmpty)
         #expect(item.lastLocationPhoto == nil)
-        #expect(item.binStorages.isEmpty)
         #expect(item.tags.isEmpty)
     }
 
@@ -36,8 +32,7 @@ struct ItemTests {
         #expect(item.name == "Custom Item")
         #expect(item.barcode == "123456789")
         #expect(item.notes == "Test notes")
-        // Quantity is per-instance now; not set by the initializer.
-        #expect(item.unallocatedQuantity == 0)
+        #expect(item.totalQuantity == 0)
     }
 
     @Test("Item timestamp is set on creation")
@@ -64,16 +59,13 @@ struct ItemTests {
         InventoryMutations.add(count: 3, of: item, to: nil, in: context)
         #expect(item.totalQuantity == 3)
         #expect(item.quantityInBins == 0)
-        #expect(item.unallocatedQuantity == 3)
+        #expect(item.unallocatedInstanceCount == 3)
 
         // 2 more in a bin.
         InventoryMutations.add(count: 2, of: item, to: bin, in: context)
         #expect(item.quantityInBins == 2)
         #expect(item.totalQuantity == 5)
-
-        // Dual-write invariant: legacy fields agree with the new shape.
-        let legacyTotal = item.unallocatedQuantity + item.binStorages.reduce(0) { $0 + $1.quantityInBin }
-        #expect(legacyTotal == item.totalQuantity)
+        #expect(item.unallocatedInstanceCount == 3)
     }
 
     @Test("Item bin-related computed properties")
@@ -186,7 +178,7 @@ struct ItemTests {
 
         #expect(added.count == 2)
         #expect(added.allSatisfy { $0.bin == nil })
-        #expect(item.unallocatedQuantity == 2)
+        #expect(item.unallocatedInstanceCount == 2)
     }
 
     @Test("add() with nil bin uses item.currentBin when set")
@@ -204,8 +196,7 @@ struct ItemTests {
 
         #expect(added.count == 3)
         #expect(added.allSatisfy { $0.bin === pantry })
-        // Legacy mirror should land on the pantry storage, not unallocated.
-        #expect(item.unallocatedQuantity == 0)
+        #expect(item.unallocatedInstanceCount == 0)
     }
 
     @Test("Explicit bin parameter wins over item.currentBin")
@@ -227,36 +218,3 @@ struct ItemTests {
     }
 }
 
-@Suite("ItemBinStorage Model Tests")
-struct ItemBinStorageTests {
-
-    @Test("ItemBinStorage creation")
-    func itemBinStorageCreation() async throws {
-        let storage = ItemBinStorage(quantityInBin: 5, notes: "Test storage")
-
-        #expect(storage.quantityInBin == 5)
-        #expect(storage.notes == "Test storage")
-        #expect(storage.item == nil)
-        #expect(storage.bin == nil)
-    }
-
-    @Test("ItemBinStorage timestamp")
-    func itemBinStorageTimestamp() async throws {
-        let beforeCreation = Date()
-        let storage = ItemBinStorage(quantityInBin: 1)
-        let afterCreation = Date()
-
-        #expect(storage.timestamp >= beforeCreation)
-        #expect(storage.timestamp <= afterCreation)
-    }
-
-    @Test("ItemBinStorage relationships")
-    func itemBinStorageRelationships() async throws {
-        let item = Item(name: "Test Item")
-        let bin = Bin(name: "Test Bin")
-        let storage = ItemBinStorage(quantityInBin: 3, item: item, bin: bin)
-
-        #expect(storage.item === item)
-        #expect(storage.bin === bin)
-    }
-}

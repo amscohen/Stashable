@@ -95,11 +95,10 @@ enum SqliteV5Extractor {
         let binIndexByPK: [Int64: Int] = Dictionary(
             uniqueKeysWithValues: binRows.enumerated().map { ($1.pk, $0) }
         )
-        let binTagLinks = try readJoinTable(
+        let binTagLinks = try readJoinTableByColumns(
             db: db,
-            table: "Z_1TAGS",
-            leftCol: "Z_1BINS",
-            rightCol: "Z_7TAGS"
+            leftColHint: "BINS",
+            rightColHint: "TAGS"
         )
         var binTagsByPK: [Int64: [Int64]] = [:]
         for (binPK, tagPK) in binTagLinks {
@@ -129,11 +128,10 @@ enum SqliteV5Extractor {
         let itemIndexByPK: [Int64: Int] = Dictionary(
             uniqueKeysWithValues: itemRows.enumerated().map { ($1.pk, $0) }
         )
-        let itemTagLinks = try readJoinTable(
+        let itemTagLinks = try readJoinTableByColumns(
             db: db,
-            table: "Z_3TAGS",
-            leftCol: "Z_3ITEMS",
-            rightCol: "Z_7TAGS1"
+            leftColHint: "ITEMS",
+            rightColHint: "TAGS"
         )
         var itemTagsByPK: [Int64: [Int64]] = [:]
         for (itemPK, tagPK) in itemTagLinks {
@@ -302,12 +300,18 @@ enum SqliteV5Extractor {
         externalData: URL,
         entityNameByID: [Int64: String]
     ) throws -> [ItemRow] {
+        // V5 and V6 stores carry ZUNALLOCATEDQUANTITY; V7 drops it.
+        // Select it conditionally so test-seeded V7-shape stores still parse.
+        let cols = tableColumns(db: db, table: "ZITEM")
+        let hasUnallocated = cols.contains("zunallocatedquantity")
+        let unallocatedExpr = hasUnallocated ? "ZUNALLOCATEDQUANTITY" : "0 AS ZUNALLOCATEDQUANTITY"
+
         var rows: [ItemRow] = []
         try forEachRow(
             db: db,
             sql: """
                 SELECT Z_PK, Z_ENT, ZNAME, ZBARCODE, ZQRCODE, ZPRICE, ZWEIGHT,
-                       ZNOTES, ZUNALLOCATEDQUANTITY, ZTHUMBNAILINDEX, ZTIMESTAMP,
+                       ZNOTES, \(unallocatedExpr), ZTHUMBNAILINDEX, ZTIMESTAMP,
                        ZDATEADDED, ZSHELFLIFEYEARS,
                        ZVALUE, ZUNITIDENTIFIER,
                        ZSERVINGSIZE, ZSERVINGSPERCONTAINER, ZCALORIES,
@@ -372,6 +376,8 @@ enum SqliteV5Extractor {
         itemIndexByPK: [Int64: Int],
         binIndexByPK: [Int64: Int]
     ) throws -> [ItemBinStorageDTO] {
+        // V5/V6 stores carry ZITEMBINSTORAGE; V7-shape stores don't.
+        guard tableExists(db: db, table: "ZITEMBINSTORAGE") else { return [] }
         var rows: [ItemBinStorageDTO] = []
         try forEachRow(
             db: db,
@@ -470,7 +476,87 @@ enum SqliteV5Extractor {
         return rows
     }
 
+    // MARK: - Schema introspection
+
+    /// `true` when `table` exists in the sqlite schema.
+    private static func tableExists(db: OpaquePointer?, table: String) -> Bool {
+        var found = false
+        do {
+            try forEachRow(
+                db: db,
+                sql: "SELECT name FROM sqlite_master WHERE type='table' AND name='\(table)';"
+            ) { _ in found = true }
+        } catch {
+            return false
+        }
+        return found
+    }
+
+    /// Names of the columns on `table`, lowercased. Empty if the table
+    /// doesn't exist.
+    private static func tableColumns(db: OpaquePointer?, table: String) -> Set<String> {
+        var out: Set<String> = []
+        do {
+            try forEachRow(
+                db: db,
+                sql: "PRAGMA table_info(\(table));"
+            ) { stmt in
+                if let name = textColumn(stmt, 1) {
+                    out.insert(name.lowercased())
+                }
+            }
+        } catch {
+            return []
+        }
+        return out
+    }
+
     // MARK: - Join tables
+
+    /// Discover a two-column join table whose column names contain
+    /// `leftColHint` and `rightColHint` (e.g. "BINS" and "TAGS") and
+    /// read `(left, right)` pairs from it. SwiftData numbers these
+    /// tables like `Z_<binEnt>TAGS` with columns `Z_<binEnt>BINS` and
+    /// `Z_<tagEnt>TAGS` — the numbers shift as the model set changes
+    /// across schema versions, so we locate by column-name shape
+    /// instead of hard-coding the numbers.
+    private static func readJoinTableByColumns(
+        db: OpaquePointer?,
+        leftColHint: String,
+        rightColHint: String
+    ) throws -> [(Int64, Int64)] {
+        var tableNames: [String] = []
+        try forEachRow(
+            db: db,
+            sql: "SELECT name FROM sqlite_master WHERE type='table' AND name LIKE 'Z_%';"
+        ) { stmt in
+            if let name = textColumn(stmt, 0) { tableNames.append(name) }
+        }
+
+        // SwiftData names the second column of a join that collides on
+        // the same side `<hint>1`, so match a trailing digit too.
+        func matches(_ col: String, _ hint: String) -> Bool {
+            var trimmed = col
+            while let last = trimmed.last, last.isNumber { trimmed.removeLast() }
+            return trimmed.hasSuffix(hint.lowercased())
+        }
+        for table in tableNames {
+            let cols = tableColumns(db: db, table: table).sorted()
+            guard cols.count == 2 else { continue }
+            let left = cols.first { matches($0, leftColHint) }
+            let right = cols.first { matches($0, rightColHint) && $0 != left }
+            guard let left, let right else { continue }
+            var pairs: [(Int64, Int64)] = []
+            try forEachRow(
+                db: db,
+                sql: "SELECT \(left), \(right) FROM \(table);"
+            ) { stmt in
+                pairs.append((sqlite3_column_int64(stmt, 0), sqlite3_column_int64(stmt, 1)))
+            }
+            if !pairs.isEmpty { return pairs }
+        }
+        return []
+    }
 
     private static func readJoinTable(
         db: OpaquePointer?,
