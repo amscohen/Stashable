@@ -17,21 +17,14 @@ struct ItemDetailView: View {
 
     @State private var item: Item
     @State private var isEditing: Bool
-    
-    @State private var name: String
-    @State private var unallocatedQuantity: Int
-    @State private var barcode: String
-    @State private var qrCode: String
-    @State private var price: String
+
+    /// Scalar draft form fields. See `ItemDetailDraft` for why this
+    /// lives in its own object instead of a dozen @State scalars.
+    @State private var draft: ItemDetailDraft
     /// SKU-level default measurement, edited via `MeasurementEditor`.
     /// Replaces the legacy free-form `weight: String` field — writes
     /// flow into `item.defaultMeasurement: StashableMeasurement?`.
     /// Empty unit ID + empty value means "no default."
-    @State private var defaultMeasurementValueText: String
-    @State private var defaultMeasurementUnitID: String
-    @State private var shelfLifeYears: Int
-    @State private var notes: String
-    @State private var dateAdded: Date
     // Nutrition facts are read directly off `item`; no local state needed.
     @State private var photos: [Data]
     @State private var thumbnailIndex: Int
@@ -109,10 +102,9 @@ struct ItemDetailView: View {
 
     /// Original shelf life captured at view creation. After save we
     /// compare to the current draft to decide whether to surface the
-    /// bulk recompute prompt. Tracked separately from `shelfLifeYears`
+    /// bulk recompute prompt. Tracked separately from `draft.shelfLifeYears`
     /// (the live editable draft) so the comparison survives in-flight
     /// edits.
-    @State private var originalShelfLifeYears: Int = 1
     /// Pending bulk-recompute alert. Set when the user saves an edit
     /// that changed shelf life on an item with active instances.
     @State private var showingShelfLifeRecomputeAlert = false
@@ -126,34 +118,7 @@ struct ItemDetailView: View {
         let itemToEdit = item ?? Item(name: "")
         self._item = State(initialValue: itemToEdit)
         self._isEditing = State(initialValue: item == nil)
-        
-        self._name = State(initialValue: itemToEdit.name)
-        self._unallocatedQuantity = State(initialValue: itemToEdit.unallocatedInstanceCount)
-        self._barcode = State(initialValue: itemToEdit.barcode ?? "")
-        self._qrCode  = State(initialValue: itemToEdit.qrCode  ?? "")
-        self._price   = State(initialValue: itemToEdit.price.map { String(format: "%.2f", $0) } ?? "")
-        // Hydrate the default-measurement editor from the item's
-        // structured `defaultMeasurement`. Falls back to parsing the
-        // legacy `weight: String?` so V4-era items that never had
-        // their default lifted (UI used to write only to `weight`)
-        // still come up with sensible defaults the first time the
-        // user opens the form.
-        if let m = itemToEdit.defaultMeasurement {
-            self._defaultMeasurementValueText = State(initialValue: String(m.value))
-            self._defaultMeasurementUnitID = State(initialValue: m.unitIdentifier)
-        } else if let raw = itemToEdit.weight,
-                  !raw.isEmpty,
-                  let parsed = MeasurementParser.parse(raw) {
-            self._defaultMeasurementValueText = State(initialValue: String(parsed.value))
-            self._defaultMeasurementUnitID = State(initialValue: parsed.unitIdentifier)
-        } else {
-            self._defaultMeasurementValueText = State(initialValue: "")
-            self._defaultMeasurementUnitID = State(initialValue: "")
-        }
-        self._shelfLifeYears = State(initialValue: itemToEdit.shelfLifeYears)
-        self._originalShelfLifeYears = State(initialValue: itemToEdit.shelfLifeYears)
-        self._notes   = State(initialValue: itemToEdit.notes)
-        self._dateAdded = State(initialValue: itemToEdit.dateAdded)
+        self._draft = State(initialValue: ItemDetailDraft(item: itemToEdit))
         self._photos = State(initialValue: itemToEdit.photos)
         self._thumbnailIndex = State(initialValue: itemToEdit.thumbnailIndex)
         self._lastLocationPhoto = State(initialValue: itemToEdit.lastLocationPhoto)
@@ -420,7 +385,7 @@ struct ItemDetailView: View {
     private func unitsBinRow(name: String, location: String, count: Int, color: Color) -> some View {
         HStack {
             VStack(alignment: .leading) {
-                Text(name).font(.headline)
+                Text(draft.name).font(.headline)
                 if !location.isEmpty {
                     Text(location).font(.caption).foregroundColor(.secondary)
                 }
@@ -555,22 +520,22 @@ struct ItemDetailView: View {
 
     @ViewBuilder
     private var editorItemDetails: some View {
-        TextField("Item Name", text: $name)
+        TextField("Item Name", text: $draft.name)
 
         Stepper(
-            "Unallocated Quantity: \(unallocatedQuantity)",
-            value: $unallocatedQuantity, in: 0...Int.max
+            "Unallocated Quantity: \(draft.unallocatedQuantity)",
+            value: $draft.unallocatedQuantity, in: 0...Int.max
         )
-        .onChange(of: unallocatedQuantity) { _, _ in
+        .onChange(of: draft.unallocatedQuantity) { _, _ in
             checkForZeroQuantity()
         }
 
-        // Factory barcode is scan-in only — the TextField is disabled
+        // Factory draft.barcode is scan-in only — the TextField is disabled
         // so users can't type a UPC/EAN in manually (prevents
         // accidental corruption of a real factory code with typos);
         // the scanner populates it.
         HStack {
-            TextField("Factory Barcode", text: $barcode)
+            TextField("Factory Barcode", text: $draft.barcode)
                 .disabled(true)
                 .foregroundStyle(.secondary)
             Button("Scan Barcode") { showingBarcodeScanner = true }
@@ -579,28 +544,28 @@ struct ItemDetailView: View {
         .fullScreenCover(isPresented: $showingBarcodeScanner) {
             BarcodeScannerFullView(
                 onBarcodeScanned: { code in
-                    barcode = code
+                    draft.barcode = code
                     showingBarcodeScanner = false
                 },
                 onCancel: { showingBarcodeScanner = false }
             )
         }
 
-        TextField("QR Code", text: $qrCode)
+        TextField("QR Code", text: $draft.qrCode)
             .font(.monospaced(.body)())
 
         HStack {
             Text("Price")
             Spacer()
-            TextField("e.g. 9.99", text: $price)
+            TextField("e.g. 9.99", text: $draft.price)
                 .keyboardType(.decimalPad)
                 .multilineTextAlignment(.trailing)
                 .frame(maxWidth: 120)
         }
 
         MeasurementEditor(
-            valueText: $defaultMeasurementValueText,
-            unitIdentifier: $defaultMeasurementUnitID,
+            valueText: $draft.defaultMeasurementValueText,
+            unitIdentifier: $draft.defaultMeasurementUnitID,
             onCommit: {} // Save is on the navbar Save button — no need
                          // to commit on every keystroke. The current
                          // text/unit values are read in `attemptSave`.
@@ -624,16 +589,16 @@ struct ItemDetailView: View {
         }
 
         Stepper(
-            "Shelf Life: \(shelfLifeYears) year\(shelfLifeYears == 1 ? "" : "s")",
-            value: $shelfLifeYears,
+            "Shelf Life: \(draft.shelfLifeYears) year\(draft.shelfLifeYears == 1 ? "" : "s")",
+            value: $draft.shelfLifeYears,
             in: 0...50
         )
 
-        TextField("Notes", text: $notes, axis: .vertical)
+        TextField("Notes", text: $draft.notes, axis: .vertical)
             .lineLimit(3...6)
 
         DatePicker("Date Added",
-                   selection: $dateAdded,
+                   selection: $draft.dateAdded,
                    displayedComponents: .date)
     }
 
@@ -693,20 +658,20 @@ struct ItemDetailView: View {
                                 dismiss()
                             } else {
                                 // Reset to original values
-                                name = item.name
-                                unallocatedQuantity = item.unallocatedInstanceCount
-                                barcode = item.barcode ?? ""
-                                qrCode = item.qrCode ?? ""
-                                price = item.price.map { String(format: "%.2f", $0) } ?? ""
+                                draft.name = item.name
+                                draft.unallocatedQuantity = item.unallocatedInstanceCount
+                                draft.barcode = item.barcode ?? ""
+                                draft.qrCode = item.qrCode ?? ""
+                                draft.price = item.price.map { String(format: "%.2f", $0) } ?? ""
                                 if let m = item.defaultMeasurement {
-                                    defaultMeasurementValueText = String(m.value)
-                                    defaultMeasurementUnitID = m.unitIdentifier
+                                    draft.defaultMeasurementValueText = String(m.value)
+                                    draft.defaultMeasurementUnitID = m.unitIdentifier
                                 } else {
-                                    defaultMeasurementValueText = ""
-                                    defaultMeasurementUnitID = ""
+                                    draft.defaultMeasurementValueText = ""
+                                    draft.defaultMeasurementUnitID = ""
                                 }
-                                shelfLifeYears = item.shelfLifeYears
-                                notes = item.notes
+                                draft.shelfLifeYears = item.shelfLifeYears
+                                draft.notes = item.notes
                                 photos = item.photos
                                 thumbnailIndex = item.thumbnailIndex
                                 lastLocationPhoto = item.lastLocationPhoto
@@ -722,7 +687,7 @@ struct ItemDetailView: View {
                         Button("Save") {
                             attemptSave()
                         }
-                        .disabled(name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
+                        .disabled(draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty)
                     } else {
                         Menu {
                             Button("Edit") {
@@ -782,9 +747,9 @@ struct ItemDetailView: View {
             if !analysisImageDataList.isEmpty {
                 SmartPhotoAnalysisView(
                     imageDataList: analysisImageDataList,
-                    suggestedName: $name,
-                    suggestedNotes: $notes,
-                    detectedBarcode: $barcode,
+                    suggestedName: $draft.name,
+                    suggestedNotes: $draft.notes,
+                    detectedBarcode: $draft.barcode,
                     onNutritionFactsDetected: { facts in
                         pendingNutritionFacts = facts
                     }
@@ -907,21 +872,21 @@ struct ItemDetailView: View {
             return
         }
 
-        let priceStr = price.trimmingCharacters(in: .whitespaces)
+        let priceStr = draft.price.trimmingCharacters(in: .whitespaces)
         // Duplicate-detection still expects a free-form weight string.
         // Format the structured measurement back to a "12 oz" form
         // for fuzzy matching against other items' weight strings.
         let weightForDupCheck: String? = {
-            let valueStr = defaultMeasurementValueText.trimmingCharacters(in: .whitespaces)
-            let unitStr = defaultMeasurementUnitID.trimmingCharacters(in: .whitespaces)
+            let valueStr = draft.defaultMeasurementValueText.trimmingCharacters(in: .whitespaces)
+            let unitStr = draft.defaultMeasurementUnitID.trimmingCharacters(in: .whitespaces)
             guard !valueStr.isEmpty, !unitStr.isEmpty else { return nil }
             return "\(valueStr) \(unitStr)"
         }()
         let candidate = DuplicateCandidate(
-            name: name,
-            barcode: barcode.isEmpty ? nil : barcode,
-            qrCode: qrCode.isEmpty ? nil : qrCode,
-            notes: notes,
+            name: draft.name,
+            barcode: draft.barcode.isEmpty ? nil : draft.barcode,
+            qrCode: draft.qrCode.isEmpty ? nil : draft.qrCode,
+            notes: draft.notes,
             price: priceStr.isEmpty ? nil : Double(priceStr.replacingOccurrences(of: ",", with: ".")),
             weight: weightForDupCheck,
             tagIDs: Set(selectedTags.map { $0.persistentModelID })
@@ -944,37 +909,37 @@ struct ItemDetailView: View {
     /// draft into the existing item rather than inserting a new record.
     private func mergeIntoExisting(_ existing: Existing) {
         // Add the draft's quantity to the existing item via the
-        // dual-write helper so both the legacy `unallocatedQuantity`
+        // dual-write helper so both the legacy `draft.unallocatedQuantity`
         // field and the new `instances` collection get updated.
-        let draftQty = max(1, unallocatedQuantity)
+        let draftQty = max(1, draft.unallocatedQuantity)
         if let bin = selectedBin, binQuantity > 0 {
             // Some draft units land directly in the chosen bin; the
             // remainder go to unallocated.
             let toBin = min(binQuantity, draftQty)
             if toBin > 0 {
                 InventoryMutations.add(
-                    count: toBin, of: existing, to: bin, in: modelContext, dateAdded: dateAdded
+                    count: toBin, of: existing, to: bin, in: modelContext, dateAdded: draft.dateAdded
                 )
             }
             let remaining = draftQty - toBin
             if remaining > 0 {
                 InventoryMutations.add(
-                    count: remaining, of: existing, to: nil, in: modelContext, dateAdded: dateAdded
+                    count: remaining, of: existing, to: nil, in: modelContext, dateAdded: draft.dateAdded
                 )
             }
         } else {
             InventoryMutations.add(
-                count: draftQty, of: existing, to: nil, in: modelContext, dateAdded: dateAdded
+                count: draftQty, of: existing, to: nil, in: modelContext, dateAdded: draft.dateAdded
             )
         }
 
-        if !notes.isEmpty {
-            // Append draft notes to existing prose. V5 stores
-            // customNutritionRows on a separate attribute, so notes is
+        if !draft.notes.isEmpty {
+            // Append draft draft.notes to existing prose. V5 stores
+            // customNutritionRows on a separate attribute, so draft.notes is
             // pure user text.
             existing.notes = existing.notes.isEmpty
-                ? notes
-                : existing.notes + "\n" + notes
+                ? draft.notes
+                : existing.notes + "\n" + draft.notes
         }
 
         // Bring over any new photos the user added during this draft.
@@ -1015,28 +980,28 @@ struct ItemDetailView: View {
             item.nutritionFacts = facts
         }
 
-        item.name = name.trimmingCharacters(in: .whitespacesAndNewlines)
+        item.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
 
         // Factory barcode: never auto-generate. Only update when a scan
         // or previous value supplied a non-empty string — the field is
         // UI-disabled anyway, so this only moves scanner-provided values.
-        if !barcode.isEmpty {
-            item.barcode = barcode
+        if !draft.barcode.isEmpty {
+            item.barcode = draft.barcode
         }
 
         // App-generated QR identity: use the typed value if provided;
         // otherwise auto-mint for new items so every item gets a
         // printable identity at creation time.
-        if !qrCode.isEmpty {
-            item.qrCode = qrCode
+        if !draft.qrCode.isEmpty {
+            item.qrCode = draft.qrCode
         } else if isNewItem {
             item.qrCode = barcodeGenerator.generateUniqueBarcode(prefix: "ITM")
         }
 
-        item.notes = notes
-        item.dateAdded = dateAdded
+        item.notes = draft.notes
+        item.dateAdded = draft.dateAdded
 
-        let priceStr = price.trimmingCharacters(in: .whitespaces)
+        let priceStr = draft.price.trimmingCharacters(in: .whitespaces)
         item.price = priceStr.isEmpty ? nil : Double(priceStr.replacingOccurrences(of: ",", with: "."))
         // Build StashableMeasurement from the editor state. Either
         // half empty → nil out the default (user cleared it). Both
@@ -1044,17 +1009,17 @@ struct ItemDetailView: View {
         // `item.weight` is not touched on new edits — it will be
         // dropped in the V6 migration.
         let measurementValue = Double(
-            defaultMeasurementValueText
+            draft.defaultMeasurementValueText
                 .trimmingCharacters(in: .whitespaces)
                 .replacingOccurrences(of: ",", with: ".")
         )
-        let measurementUnit = defaultMeasurementUnitID.trimmingCharacters(in: .whitespaces)
+        let measurementUnit = draft.defaultMeasurementUnitID.trimmingCharacters(in: .whitespaces)
         if let v = measurementValue, !measurementUnit.isEmpty {
             item.defaultMeasurement = StashableMeasurement(value: v, unitIdentifier: measurementUnit)
         } else {
             item.defaultMeasurement = nil
         }
-        item.shelfLifeYears = shelfLifeYears
+        item.shelfLifeYears = draft.shelfLifeYears
 
         item.photos = photos
         item.thumbnailIndex = min(thumbnailIndex, max(0, photos.count - 1))
@@ -1068,15 +1033,15 @@ struct ItemDetailView: View {
             modelContext.insert(item)
         }
 
-        // Reconcile quantity. The form's `unallocatedQuantity` /
+        // Reconcile quantity. The form's `draft.unallocatedQuantity` /
         // `binQuantity` are draft values; route the delta through
         // InventoryMutations so the new `instances` shape and the
         // legacy fields update in lockstep.
-        let desiredUnallocated = unallocatedQuantity
+        let desiredUnallocated = draft.unallocatedQuantity
         let currentUnallocated = item.unallocatedInstanceCount
         let unallocatedDelta = desiredUnallocated - currentUnallocated
         if unallocatedDelta > 0 {
-            InventoryMutations.add(count: unallocatedDelta, of: item, to: nil, in: modelContext, dateAdded: dateAdded)
+            InventoryMutations.add(count: unallocatedDelta, of: item, to: nil, in: modelContext, dateAdded: draft.dateAdded)
         } else if unallocatedDelta < 0 {
             InventoryMutations.remove(count: -unallocatedDelta, of: item, from: nil, in: modelContext)
         }
@@ -1091,7 +1056,7 @@ struct ItemDetailView: View {
                 InventoryMutations.moveUnallocated(count: toMove, of: item, to: selectedBin, in: modelContext)
             }
             if toAdd > 0 {
-                InventoryMutations.add(count: toAdd, of: item, to: selectedBin, in: modelContext, dateAdded: dateAdded)
+                InventoryMutations.add(count: toAdd, of: item, to: selectedBin, in: modelContext, dateAdded: draft.dateAdded)
             }
         }
 
@@ -1103,11 +1068,11 @@ struct ItemDetailView: View {
         // new formula across every active unit. Skip for brand-new
         // items (their instances were just created with the right
         // formula already).
-        let shelfLifeChanged = !isNewItem && originalShelfLifeYears != shelfLifeYears
+        let shelfLifeChanged = !isNewItem && draft.originalShelfLifeYears != draft.shelfLifeYears
         let hasActiveInstances = item.activeInstances.count > 0
         if shelfLifeChanged && hasActiveInstances {
             showingShelfLifeRecomputeAlert = true
-            originalShelfLifeYears = shelfLifeYears
+            draft.originalShelfLifeYears = draft.shelfLifeYears
         }
 
         if isNewItem {
@@ -1139,7 +1104,7 @@ struct ItemDetailView: View {
     private func checkForZeroQuantity() {
         // Use the new shape as source of truth — instances.count
         // reflects the live state after dual-write reconciles.
-        let totalQuantity = unallocatedQuantity + item.instances.lazy
+        let totalQuantity = draft.unallocatedQuantity + item.instances.lazy
             .filter { $0.bin != nil }
             .count
         if totalQuantity == 0 {
@@ -1154,7 +1119,7 @@ struct ItemDetailView: View {
     private func generateQRForCurrentItem() {
         let newQR = barcodeGenerator.generateUniqueBarcode(prefix: "ITM")
         item.qrCode = newQR
-        qrCode = newQR
+        draft.qrCode = newQR
         try? modelContext.save()
 
         let generator = UINotificationFeedbackGenerator()
