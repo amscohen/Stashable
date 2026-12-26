@@ -7,12 +7,11 @@
 //  notes and photos — while shared metadata (name, photos, nutrition,
 //  tags) lives on the parent `Item`.
 //
-//  Introduced in Schema V4. During the V4 dual-write window, every
-//  mutation that creates or removes an `ItemInstance` must also keep
-//  the legacy fields (`Item.unallocatedQuantity`,
-//  `ItemBinStorage.quantityInBin`, `ItemBinStorage.instanceQRDates`) in
-//  sync — see `InventoryMutations` for the centralized helpers and the
-//  launch-time consistency assertion that catches drift.
+//  Introduced in Schema V4; V7 made it the sole source of quantity
+//  truth (the legacy `Item.unallocatedQuantity` + `ItemBinStorage`
+//  mirrors are gone). Mutations still route through
+//  `InventoryMutations` so instance ownership and status transitions
+//  stay centralized — views don't insert `ItemInstance` rows directly.
 //
 
 import Foundation

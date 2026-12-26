@@ -4,11 +4,11 @@
 //
 //  Portable export/import for the full inventory. Produces a single JSON
 //  file (`.inventorybackup.json`) with every Item (including FoodItem
-//  subclass data), Bin, Tag, ItemBinStorage row, ItemInstance row, and
-//  CustomUnit; photos are embedded as base64. Relationships are
-//  preserved via synthetic integer IDs assigned at export time —
-//  SwiftData's `persistentModelID` is not stable across imports, so we
-//  deliberately don't use it.
+//  subclass data), Bin, Tag, ItemInstance row, and CustomUnit; photos
+//  are embedded as base64. Relationships are preserved via synthetic
+//  integer IDs assigned at export time — SwiftData's
+//  `persistentModelID` is not stable across imports, so we deliberately
+//  don't use it.
 //
 //  Versioning: bump `InventoryBackup.currentSchemaVersion` when the DTO
 //  shape changes in a non-additive way. Adding a new optional field
@@ -18,13 +18,23 @@
 //          `quantityInBin` + `instanceQRDates` map.
 //    v2 — first-class `itemInstances` and `customUnits` arrays. `Item`
 //          carries `defaultMeasurement`. v1 files still import: their
-//          storage rows are exploded into `ItemInstance`s during restore
-//          using the same logic as the V3→V4 SwiftData migration.
+//          storage rows are exploded into `ItemInstance`s during restore.
 //    v3 — V5 schema fields: `Item.customNutritionRows` /
 //          `shelfLifeYears`, `ItemInstance.expirationDate` /
 //          `statusRaw` / `consumedDate`. v2 files still import — the
 //          restore path lifts notes-marker meta via `ItemMetaMigrator`
 //          and fills the new instance fields with safe defaults.
+//
+//  Post-V7, the live schema no longer has `ItemBinStorage` /
+//  `Item.unallocatedQuantity` / `instanceQRDates`. The DTOs still
+//  carry those fields for backward-compatible reads of older
+//  backups; `export` always writes `itemBinStorages: []` and
+//  `unallocatedQuantity: 0`. During `replaceAll`, legacy fields are
+//  salvaged: `instanceQRDates` entries backfill
+//  `ItemInstance.qrCode`, and non-empty `ItemBinStorage.notes` gets
+//  appended to `Item.notes` with a `"\n\n[notes from <bin>]: …"`
+//  prefix. See `InventorySchemaV7.swift` for the full migration
+//  contract.
 //
 
 import Foundation

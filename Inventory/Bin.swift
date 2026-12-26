@@ -82,11 +82,9 @@ final class Bin {
     @Relationship(deleteRule: .nullify, inverse: \Bin.parent)
     var children: [Bin] = []
 
-    /// V4: per-unit instances housed in this container. `.nullify` so
+    /// Per-unit instances housed in this container. `.nullify` so
     /// deleting a bin orphans its instances (they become unallocated)
-    /// rather than destroying the units. This matches the effective
-    /// behavior of the legacy `.cascade` on `itemStorages` — the cascade
-    /// killed the join row, not the items themselves.
+    /// rather than destroying the units.
     @Relationship(deleteRule: .nullify, inverse: \ItemInstance.bin)
     var instances: [ItemInstance] = []
 

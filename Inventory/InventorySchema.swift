@@ -4,20 +4,30 @@
 //
 //  Schema versioning.
 //
-//  V6 is the live shape. `PersistenceLoader.makeContainer` opens
-//  containers against `InventorySchemaV6`. Existing V5 stores are
-//  brought up to V6 via `PersistenceLoader.migrateV5toV6IfNeeded` —
-//  a sqlite-direct extract → JSON snapshot → wipe → fresh V6 import —
-//  before any V6 SwiftData container is opened. The V5 retro
-//  (`ENHANCEMENTS.md`) explains why a SwiftData `MigrationStage`
-//  isn't usable here: registering V5-frozen and V6-live `@Model`
-//  classes simultaneously trips runtime metadata collisions ("Wall #1").
+//  V7 is the live shape. `PersistenceLoader.makeContainer` opens
+//  containers against `InventorySchemaV7`. Existing stores are brought
+//  up to V7 in two staged steps keyed off marker files:
 //
-//  V5 is retained ONLY so test helpers can construct V5-shape stores
-//  via `Schema(versionedSchema: InventorySchemaV5.self)`. Both V5 and
-//  V6 reference the same live `@Model` classes; today their hashes
-//  match. After V6 drops the dual-write legacy fields the hashes
-//  diverge, but the migration helper handles that.
+//    1. `migrateV5toV6IfNeeded` — sqlite-direct extract → JSON
+//       snapshot → wipe → fresh V6 import. Writes `schema-v6.marker`.
+//    2. `migrateV6toV7IfNeeded` — same pattern against V7. Salvages
+//       the legacy `ItemBinStorage.instanceQRDates` map onto matching
+//       `ItemInstance.qrCode` nil slots and appends non-empty
+//       `ItemBinStorage.notes` to `Item.notes` with a
+//       `"\n\n[notes from <bin>]: …"` prefix. Writes
+//       `schema-v7.marker`.
+//
+//  Neither migration uses a SwiftData `MigrationStage` — the retro in
+//  `ENHANCEMENTS.md` explains why ("Wall #1": registering frozen +
+//  live `@Model` classes with the same name trips runtime metadata
+//  collisions).
+//
+//  `InventorySchemaV5` / `V6` are retained as frozen version
+//  identifiers that anchor the marker-file state machine. Their
+//  `models:` lists point at the current live classes — users with a
+//  V5- or V6-shape store on disk migrate through `SqliteV5Extractor`,
+//  which reads raw tables and tolerates missing columns (e.g.
+//  `ZUNALLOCATEDQUANTITY`) and absent tables (`ZITEMBINSTORAGE`).
 //
 //  V1–V4 SwiftData migration stages were deleted in the V6 sweep —
 //  they relied on frozen V1/V2/V3 `@Model` classes that tripped Wall

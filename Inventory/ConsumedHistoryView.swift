@@ -12,8 +12,8 @@
 //   1. Trends — section headers and the summary block surface
 //      consumption count + total spend per month / rolling window.
 //   2. Undo — leading swipe restores a row via
-//      `InventoryMutations.unconsume`, which already inverts the
-//      legacy-count bookkeeping.
+//      `InventoryMutations.unconsume`, which flips the instance's
+//      `status` back to `.active` and clears its `consumedDate`.
 //
 
 import SwiftUI
