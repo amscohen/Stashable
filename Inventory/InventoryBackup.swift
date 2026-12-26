@@ -465,6 +465,23 @@ enum InventoryBackupService {
             )
         }
 
+        // V7 salvage: drain the per-storage legacy fields that V7 drops
+        // (`instanceQRDates`, `notes`) into their instance-side homes
+        // so a V6 backup read on V7 doesn't silently lose data.
+        //   • instanceQRDates[qr] → ItemInstance.qrCode on an active
+        //     unit of the same (item, bin) whose qrCode is still nil.
+        //   • Non-empty storage.notes → appended to Item.notes with a
+        //     `"\n\n[notes from <binName>]: …"` prefix.
+        // Called for every backup shape; on v1 files, where
+        // `synthesizeInstancesFromLegacy` already assigned every map
+        // entry to a fresh instance, the qrCode pass is a no-op because
+        // no matching instance's qrCode is still nil.
+        salvageLegacyStorageData(
+            storages: backup.itemBinStorages,
+            itemByID: itemByID,
+            binByID: binByID
+        )
+
         // Custom units (v2 only).
         if let units = backup.customUnits {
             for dto in units {
@@ -573,6 +590,47 @@ enum InventoryBackupService {
                     dateAdded: dto.dateAdded ?? dto.timestamp
                 )
                 context.insert(inst)
+            }
+        }
+    }
+
+    /// Salvage data that lives on `ItemBinStorage` in legacy (V6-and-earlier)
+    /// backup shapes but has no home in V7:
+    ///   • `instanceQRDates[qr]` is backfilled onto the first active
+    ///     instance of the same (item, bin) whose `qrCode` is still nil.
+    ///     If the map holds more entries than there are candidates,
+    ///     the extras are dropped — the user had QRs for units that
+    ///     don't exist, so there's nothing live to attach them to.
+    ///   • A non-empty `storage.notes` is appended to the parent
+    ///     `Item.notes` with a `"\n\n[notes from <binName>]: …"`
+    ///     prefix. The bin name is "Unallocated" when the storage row
+    ///     has no bin.
+    private static func salvageLegacyStorageData(
+        storages: [ItemBinStorageDTO],
+        itemByID: [Int: Item],
+        binByID: [Int: Bin]
+    ) {
+        for dto in storages {
+            guard let itemID = dto.itemID, let item = itemByID[itemID] else { continue }
+            let bin = dto.binID.flatMap { binByID[$0] }
+
+            if !dto.instanceQRDates.isEmpty {
+                let binRef = bin
+                let candidates = item.instances.filter { inst in
+                    guard inst.statusRaw == ItemInstanceStatus.active.rawValue else { return false }
+                    return inst.bin === binRef
+                }
+                var unclaimedQRs = Array(dto.instanceQRDates.keys)
+                for inst in candidates where inst.qrCode == nil {
+                    guard !unclaimedQRs.isEmpty else { break }
+                    inst.qrCode = unclaimedQRs.removeFirst()
+                }
+            }
+
+            let trimmed = dto.notes.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !trimmed.isEmpty {
+                let binName = bin?.name ?? "Unallocated"
+                item.notes += "\n\n[notes from \(binName)]: \(trimmed)"
             }
         }
     }

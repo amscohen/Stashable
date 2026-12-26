@@ -524,19 +524,58 @@ enum PersistenceLoader {
     }
 
     /// Bring a V6 store up to V7 shape. Same sqlite-direct snapshot /
-    /// wipe / import pattern as V5→V6, but with a salvage pass:
-    ///   - `ItemBinStorage.instanceQRDates[qr]` → `ItemInstance.qrCode`
-    ///     on the matching active unit whose qrCode is nil.
-    ///   - Non-empty `ItemBinStorage.notes` → appended to `Item.notes`
-    ///     with a `"\n\n[notes from <bin>]: …"` prefix.
-    ///
-    /// NOT YET IMPLEMENTED. Throws `V7MigrationError.notImplemented`;
-    /// tests in `MigrationV6toV7Tests` and
-    /// `InventoryBackupV7UpgradeTests` are red against this stub and
-    /// go green when the migration lands.
+    /// wipe / import pattern as V5→V6. V6 is currently V5-shape on
+    /// disk (see `InventorySchemaV6` header), so `SqliteV5Extractor`
+    /// reads it without change. The salvage of per-storage legacy
+    /// fields (`instanceQRDates`, `notes`) into their instance-side
+    /// homes happens inside `InventoryBackupService.replaceAll` during
+    /// the import.
     @MainActor
     static func migrateV6toV7IfNeeded() throws {
-        throw V7MigrationError.notImplemented
+        let fm = FileManager.default
+        guard let markerURL = v7MigrationMarkerURL else {
+            return
+        }
+        if fm.fileExists(atPath: markerURL.path) { return }
+
+        guard let storeURL = defaultStoreURL,
+              fm.fileExists(atPath: storeURL.path) else {
+            try writeV7Marker()
+            return
+        }
+
+        let backup = try SqliteV5Extractor.extract(from: storeURL)
+
+        if let preURL = preV7MigrationJSONURL {
+            let json = try InventoryBackupService.encode(backup)
+            try json.write(to: preURL, options: .atomic)
+        }
+
+        try removeStoreOnDisk()
+
+        let v7Schema = Schema(versionedSchema: InventorySchemaV7.self)
+        let v7Config = ModelConfiguration(
+            schema: v7Schema,
+            url: storeURL,
+            allowsSave: true,
+            cloudKitDatabase: .none
+        )
+        let v7Container = try ModelContainer(for: v7Schema, configurations: [v7Config])
+
+        try InventoryBackupService.replaceAll(
+            with: backup,
+            in: v7Container.mainContext
+        )
+
+        try writeV7Marker()
+    }
+
+    /// Write the v7 marker file. Idempotent — overwrites an existing
+    /// marker with current timestamp content.
+    private static func writeV7Marker() throws {
+        guard let url = v7MigrationMarkerURL else { return }
+        let content = "schema-v7 migrated at \(Date())\n".data(using: .utf8) ?? Data()
+        try content.write(to: url, options: .atomic)
     }
 
     /// Replace the live store on disk with the contents of `snapshot`.
