@@ -202,8 +202,10 @@ struct ItemStorageManagerView: View {
             guard canMove > 0 else { return }
             InventoryMutations.moveUnallocated(count: canMove, of: item, to: bin, in: modelContext)
         } else if delta < 0 {
+            // Active only — a consumed unit's bin is its historical
+            // location and must not be rewritten by a stepper tap.
             let toMoveBack = item.instances
-                .filter { $0.bin?.persistentModelID == bin.persistentModelID }
+                .filter { $0.isActive && $0.bin?.persistentModelID == bin.persistentModelID }
                 .prefix(-delta)
             for inst in toMoveBack {
                 InventoryMutations.move(inst, to: nil, in: modelContext)

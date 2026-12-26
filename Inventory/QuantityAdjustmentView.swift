@@ -149,9 +149,10 @@ struct QuantityAdjustmentView: View {
     }
 
     private func updateBinQuantity(bin: Bin, to newValue: Int) {
-        let current = item.instances.lazy
-            .filter { $0.bin?.persistentModelID == bin.persistentModelID }
-            .count
+        // Match the active-only count the UI displays. Reading the
+        // unfiltered relationship would include consumed units and
+        // desync the handler from what the stepper shows.
+        let current = item.activeCount(in: bin)
         let delta = newValue - current
         if delta > 0 {
             // Prefer existing unallocated → add fresh for any remainder.

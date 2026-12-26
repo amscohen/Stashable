@@ -48,7 +48,9 @@ enum InventoryMutations {
 
     /// Move `count` unallocated units of `item` into `bin`. Prefers
     /// unlabeled instances so labeled units stay where the user printed
-    /// their labels for. Returns the moved instances.
+    /// their labels for. Consumed instances are left alone — their bin
+    /// is a historical record, not a current location. Returns the
+    /// moved instances.
     @discardableResult
     static func moveUnallocated(count: Int,
                                 of item: Item,
@@ -56,7 +58,7 @@ enum InventoryMutations {
                                 in context: ModelContext) -> [ItemInstance] {
         guard count > 0 else { return [] }
         let candidates = item.instances
-            .filter { $0.bin == nil }
+            .filter { $0.isActive && $0.bin == nil }
             .sorted { ($0.qrCode == nil ? 0 : 1) < ($1.qrCode == nil ? 0 : 1) }
         let toMove = Array(candidates.prefix(count))
         for inst in toMove { inst.bin = bin }
@@ -76,8 +78,10 @@ enum InventoryMutations {
 
     // MARK: - Remove
 
-    /// Delete `count` units of `item` from `bin`. nil bin = unallocated.
-    /// Prefers unlabeled instances. Returns the actual number removed.
+    /// Delete `count` active units of `item` from `bin`. nil bin = unallocated.
+    /// Prefers unlabeled instances. Consumed units are left alone —
+    /// `ConsumedHistoryView` needs them for spend and consumption
+    /// analytics. Returns the actual number removed.
     @discardableResult
     static func remove(count: Int,
                        of item: Item,
@@ -85,7 +89,7 @@ enum InventoryMutations {
                        in context: ModelContext) -> Int {
         guard count > 0 else { return 0 }
         let candidates = item.instances
-            .filter { $0.bin?.persistentModelID == bin?.persistentModelID }
+            .filter { $0.isActive && $0.bin?.persistentModelID == bin?.persistentModelID }
             .sorted { ($0.qrCode == nil ? 0 : 1) < ($1.qrCode == nil ? 0 : 1) }
         let toRemove = Array(candidates.prefix(count))
         for inst in toRemove {
