@@ -302,7 +302,7 @@ enum InventoryBackupService {
 
         return InventoryBackup(
             exportedAt: Date(),
-            appSchemaVersion: "InventorySchemaV5",
+            appSchemaVersion: "InventorySchemaV7",
             tags: tagDTOs,
             bins: binDTOs,
             items: itemDTOs,
@@ -462,9 +462,10 @@ enum InventoryBackupService {
         //   • Non-empty storage.notes → appended to Item.notes with a
         //     `"\n\n[notes from <binName>]: …"` prefix.
         // Called for every backup shape; on v1 files, where
-        // `synthesizeInstancesFromLegacy` already assigned every map
-        // entry to a fresh instance, the qrCode pass is a no-op because
-        // no matching instance's qrCode is still nil.
+        // `synthesizeInstancesFromLegacy` already assigned those QRs
+        // to fresh labeled instances, the per-storage pass skips QRs
+        // already present on any instance of the item so we don't
+        // duplicate them onto the unlabeled companions.
         salvageLegacyStorageData(
             storages: backup.itemBinStorages,
             itemByID: itemByID,
@@ -605,11 +606,17 @@ enum InventoryBackupService {
 
             if !dto.instanceQRDates.isEmpty {
                 let binRef = bin
+                // QRs already attached somewhere on this item — usually
+                // by `synthesizeInstancesFromLegacy` on a v1 backup —
+                // must not be re-assigned, or BarcodeResolver sees two
+                // instances with the same qrCode and returns an
+                // arbitrary match.
+                let alreadyAssigned = Set(item.instances.compactMap(\.qrCode))
                 let candidates = item.instances.filter { inst in
                     guard inst.statusRaw == ItemInstanceStatus.active.rawValue else { return false }
                     return inst.bin === binRef
                 }
-                var unclaimedQRs = Array(dto.instanceQRDates.keys)
+                var unclaimedQRs = dto.instanceQRDates.keys.filter { !alreadyAssigned.contains($0) }
                 for inst in candidates where inst.qrCode == nil {
                     guard !unclaimedQRs.isEmpty else { break }
                     inst.qrCode = unclaimedQRs.removeFirst()

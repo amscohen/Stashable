@@ -41,6 +41,7 @@ struct BackupSettingsView: View {
     // Auto-backup list state (refreshed on appear + after each save).
     @State private var autoBackupFiles: [URL] = []
     @State private var preV6BackupURL: URL?
+    @State private var preV7BackupURL: URL?
 
     // Print queue
     @ObservedObject private var printQueue = LabelPrintQueue.shared
@@ -155,6 +156,21 @@ struct BackupSettingsView: View {
                 }
 
                 Section {
+                    if let preV7 = preV7BackupURL {
+                        Button {
+                            restoreAutoBackup(from: preV7)
+                        } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Label("Pre-V7 Migration Snapshot",
+                                      systemImage: "arrow.uturn.backward.circle.fill")
+                                Text("Captured just before the V7 schema upgrade.")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                        .tint(.orange)
+                        .disabled(isWorking)
+                    }
                     if let preV6 = preV6BackupURL {
                         Button {
                             restoreAutoBackup(from: preV6)
@@ -170,7 +186,7 @@ struct BackupSettingsView: View {
                         .tint(.orange)
                         .disabled(isWorking)
                     }
-                    if autoBackupFiles.isEmpty && preV6BackupURL == nil {
+                    if autoBackupFiles.isEmpty && preV6BackupURL == nil && preV7BackupURL == nil {
                         Text("No automatic backups yet — they're written after every save.")
                             .font(.callout)
                             .foregroundStyle(.secondary)
@@ -361,9 +377,9 @@ struct BackupSettingsView: View {
 
     // MARK: - Auto-backup browsing
 
-    /// Refresh the list of auto-backup files + the pre-V6 snapshot URL.
-    /// Called on appear and after a successful restore so the list
-    /// reflects current disk state.
+    /// Refresh the list of auto-backup files + the pre-migration
+    /// snapshot URLs (V6 and V7 bridges). Called on appear and after
+    /// a successful restore so the list reflects current disk state.
     private func refreshAutoBackupList() {
         autoBackupFiles = PersistenceLoader.autoBackupFiles()
         if let url = PersistenceLoader.preV6MigrationJSONURL,
@@ -371,6 +387,12 @@ struct BackupSettingsView: View {
             preV6BackupURL = url
         } else {
             preV6BackupURL = nil
+        }
+        if let url = PersistenceLoader.preV7MigrationJSONURL,
+           FileManager.default.fileExists(atPath: url.path) {
+            preV7BackupURL = url
+        } else {
+            preV7BackupURL = nil
         }
     }
 

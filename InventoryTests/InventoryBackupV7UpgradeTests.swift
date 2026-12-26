@@ -158,4 +158,77 @@ struct InventoryBackupV7UpgradeTests {
         #expect(beans.notes.contains("Pantry"),
                 "salvage prefix should name the source bin")
     }
+
+    @Test("v1 backup: salvage does not duplicate QRs onto the synthesized unlabeled instances")
+    func v1SalvageDoesNotDuplicateQRs() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+
+        // v1 shape: no `itemInstances`; one storage with
+        // quantityInBin=3 and two labeled entries. synthesize should
+        // produce 2 labeled + 1 unlabeled, and salvage should see
+        // both QRs already present on the item and skip them, leaving
+        // the unlabeled instance with qrCode nil.
+        let now = Date()
+        let item = ItemDTO(
+            id: 1, kind: .item, name: "Beans", barcode: nil, qrCode: nil,
+            price: nil, weight: nil, photosBase64: [], notes: "",
+            unallocatedQuantity: 0, lastLocationPhotoBase64: nil,
+            thumbnailIndex: 0, timestamp: now, dateAdded: now,
+            tagIDs: [], nutritionFacts: nil, defaultMeasurement: nil,
+            customNutritionRows: nil, shelfLifeYears: 0
+        )
+        let bin = BinDTO(
+            id: 2, kindRaw: "bin", name: "Pantry", identifier: "BIN-1",
+            location: "", locationPhotoBase64: nil, notes: "",
+            timestamp: now, parentID: nil, tagIDs: []
+        )
+        let storage = ItemBinStorageDTO(
+            quantityInBin: 3,
+            timestamp: now,
+            dateAdded: now,
+            notes: "",
+            itemID: 1,
+            binID: 2,
+            instanceQRDates: ["QR-A": now, "QR-B": now]
+        )
+        let backup = InventoryBackup(
+            schemaVersion: 1,
+            exportedAt: now,
+            appSchemaVersion: "v1",
+            tags: [],
+            bins: [bin],
+            items: [item],
+            itemBinStorages: [storage],
+            itemInstances: nil,
+            customUnits: []
+        )
+
+        try InventoryBackupService.replaceAll(with: backup, in: context)
+        try context.save()
+
+        let instances = try context.fetch(FetchDescriptor<ItemInstance>())
+        #expect(instances.count == 3, "quantityInBin=3 → 3 ItemInstance rows")
+
+        let qrCounts = Dictionary(grouping: instances.compactMap(\.qrCode),
+                                  by: { $0 }).mapValues(\.count)
+        #expect(qrCounts["QR-A"] == 1, "QR-A must appear on exactly one instance")
+        #expect(qrCounts["QR-B"] == 1, "QR-B must appear on exactly one instance")
+        #expect(instances.filter { $0.qrCode == nil }.count == 1,
+                "the third (unlabeled) instance stays unlabeled — no QR fabricated")
+    }
+
+    @Test("Exported backup is tagged with the live schema name")
+    func exportTagsLiveSchema() throws {
+        let container = try makeContainer()
+        let context = container.mainContext
+
+        let item = Item(name: "Beans")
+        context.insert(item)
+        try context.save()
+
+        let backup = try InventoryBackupService.export(from: context)
+        #expect(backup.appSchemaVersion == "InventorySchemaV7",
+                "export must advertise the live schema, not a stale V5 tag")
+    }
 }

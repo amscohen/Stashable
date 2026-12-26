@@ -185,7 +185,7 @@ enum SqliteV5Extractor {
         return InventoryBackup(
             schemaVersion: InventoryBackup.currentSchemaVersion,
             exportedAt: Date(),
-            appSchemaVersion: "InventorySchemaV5 (sqlite-direct extract)",
+            appSchemaVersion: "legacy sqlite-direct extract (pre-V7)",
             tags: tagDTOs,
             bins: binDTOs,
             items: itemDTOs,
