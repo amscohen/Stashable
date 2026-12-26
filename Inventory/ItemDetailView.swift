@@ -864,34 +864,18 @@ struct ItemDetailView: View {
         return lines.joined(separator: "\n")
     }
 
-    /// Gate save on duplicate detection for brand-new items. Edits of an
-    /// existing item skip the check — they're updating, not inserting.
+    /// Gate save on duplicate detection for brand-new items. Edits of
+    /// an existing item skip the check — they're updating, not
+    /// inserting. Thin wrapper around `ItemDetailSave`.
     private func attemptSave() {
         guard isNewItem else {
             saveItem()
             return
         }
 
-        let priceStr = draft.price.trimmingCharacters(in: .whitespaces)
-        // Duplicate-detection still expects a free-form weight string.
-        // Format the structured measurement back to a "12 oz" form
-        // for fuzzy matching against other items' weight strings.
-        let weightForDupCheck: String? = {
-            let valueStr = draft.defaultMeasurementValueText.trimmingCharacters(in: .whitespaces)
-            let unitStr = draft.defaultMeasurementUnitID.trimmingCharacters(in: .whitespaces)
-            guard !valueStr.isEmpty, !unitStr.isEmpty else { return nil }
-            return "\(valueStr) \(unitStr)"
-        }()
-        let candidate = DuplicateCandidate(
-            name: draft.name,
-            barcode: draft.barcode.isEmpty ? nil : draft.barcode,
-            qrCode: draft.qrCode.isEmpty ? nil : draft.qrCode,
-            notes: draft.notes,
-            price: priceStr.isEmpty ? nil : Double(priceStr.replacingOccurrences(of: ",", with: ".")),
-            weight: weightForDupCheck,
-            tagIDs: Set(selectedTags.map { $0.persistentModelID })
+        let candidate = ItemDetailSave.buildDuplicateCandidate(
+            draft: draft, selectedTags: selectedTags
         )
-
         let matches = DuplicateDetector.findDuplicates(
             of: candidate,
             in: allItems.filter { $0.persistentModelID != item.persistentModelID }
@@ -905,177 +889,41 @@ struct ItemDetailView: View {
         }
     }
 
-    /// User chose "Merge" on the duplicate prompt. Fold the current
-    /// draft into the existing item rather than inserting a new record.
-    private func mergeIntoExisting(_ existing: Existing) {
-        // Add the draft's quantity to the existing item via the
-        // dual-write helper so both the legacy `draft.unallocatedQuantity`
-        // field and the new `instances` collection get updated.
-        let draftQty = max(1, draft.unallocatedQuantity)
-        if let bin = selectedBin, binQuantity > 0 {
-            // Some draft units land directly in the chosen bin; the
-            // remainder go to unallocated.
-            let toBin = min(binQuantity, draftQty)
-            if toBin > 0 {
-                InventoryMutations.add(
-                    count: toBin, of: existing, to: bin, in: modelContext, dateAdded: draft.dateAdded
-                )
-            }
-            let remaining = draftQty - toBin
-            if remaining > 0 {
-                InventoryMutations.add(
-                    count: remaining, of: existing, to: nil, in: modelContext, dateAdded: draft.dateAdded
-                )
-            }
-        } else {
-            InventoryMutations.add(
-                count: draftQty, of: existing, to: nil, in: modelContext, dateAdded: draft.dateAdded
-            )
-        }
-
-        if !draft.notes.isEmpty {
-            // Append draft draft.notes to existing prose. V5 stores
-            // customNutritionRows on a separate attribute, so draft.notes is
-            // pure user text.
-            existing.notes = existing.notes.isEmpty
-                ? draft.notes
-                : existing.notes + "\n" + draft.notes
-        }
-
-        // Bring over any new photos the user added during this draft.
-        for photo in photos where !existing.photos.contains(photo) {
-            existing.photos.append(photo)
-        }
-
-        try? modelContext.save()
+    /// User chose "Merge" on the duplicate prompt.
+    private func mergeIntoExisting(_ existing: Item) {
+        ItemDetailSave.performMerge(
+            draft: draft,
+            intoExisting: existing,
+            selectedBin: selectedBin,
+            binQuantity: binQuantity,
+            photos: photos,
+            in: modelContext
+        )
         dismiss()
     }
 
-    /// Alias kept so the merge helper reads as "merge into existing
-    /// Item" rather than dragging the parameter label into noise.
-    private typealias Existing = Item
-    
     private func saveItem() {
-        // Capture new-item state before any mutations can pull item into modelContext
-        // as a side effect of inserting related objects.
-        let isNewItem = item.modelContext == nil
-
-        // For brand-new items where smart analysis captured nutrition
-        // facts, swap the base placeholder for a `FoodItem` so the row
-        // picks up the leaf glyph and green tint that signal "food" in
-        // list views. The actual `nutritionFacts` field lives on the
-        // base `Item` (V3 schema), so for any *existing* item — whether
-        // base `Item` or `FoodItem` — we just assign the value directly
-        // below, no in-place re-typing required.
-        if isNewItem,
-           pendingNutritionFacts != nil,
-           !(item is FoodItem),
-           #available(iOS 26.0, *) {
-            // Promotion to FoodItem subclass for nutrition-detected
-            // items. Quantity comes from the form's stepper via
-            // saveItem's delta logic — don't seed here.
-            item = FoodItem(name: "")
-        }
-        if let facts = pendingNutritionFacts {
-            item.nutritionFacts = facts
-        }
-
-        item.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
-
-        // Factory barcode: never auto-generate. Only update when a scan
-        // or previous value supplied a non-empty string — the field is
-        // UI-disabled anyway, so this only moves scanner-provided values.
-        if !draft.barcode.isEmpty {
-            item.barcode = draft.barcode
-        }
-
-        // App-generated QR identity: use the typed value if provided;
-        // otherwise auto-mint for new items so every item gets a
-        // printable identity at creation time.
-        if !draft.qrCode.isEmpty {
-            item.qrCode = draft.qrCode
-        } else if isNewItem {
-            item.qrCode = barcodeGenerator.generateUniqueBarcode(prefix: "ITM")
-        }
-
-        item.notes = draft.notes
-        item.dateAdded = draft.dateAdded
-
-        let priceStr = draft.price.trimmingCharacters(in: .whitespaces)
-        item.price = priceStr.isEmpty ? nil : Double(priceStr.replacingOccurrences(of: ",", with: "."))
-        // Build StashableMeasurement from the editor state. Either
-        // half empty → nil out the default (user cleared it). Both
-        // populated → write the structured value. The legacy
-        // `item.weight` is not touched on new edits — it will be
-        // dropped in the V6 migration.
-        let measurementValue = Double(
-            draft.defaultMeasurementValueText
-                .trimmingCharacters(in: .whitespaces)
-                .replacingOccurrences(of: ",", with: ".")
+        let outcome = ItemDetailSave.performSave(
+            item: item,
+            draft: draft,
+            selectedBin: selectedBin,
+            binQuantity: binQuantity,
+            selectedTags: selectedTags,
+            photos: photos,
+            thumbnailIndex: thumbnailIndex,
+            lastLocationPhoto: lastLocationPhoto,
+            currentBin: currentBin,
+            pendingNutritionFacts: pendingNutritionFacts,
+            generator: barcodeGenerator,
+            in: modelContext
         )
-        let measurementUnit = draft.defaultMeasurementUnitID.trimmingCharacters(in: .whitespaces)
-        if let v = measurementValue, !measurementUnit.isEmpty {
-            item.defaultMeasurement = StashableMeasurement(value: v, unitIdentifier: measurementUnit)
-        } else {
-            item.defaultMeasurement = nil
+        if let promoted = outcome.promotedItem {
+            item = promoted
         }
-        item.shelfLifeYears = draft.shelfLifeYears
-
-        item.photos = photos
-        item.thumbnailIndex = min(thumbnailIndex, max(0, photos.count - 1))
-        item.lastLocationPhoto = lastLocationPhoto
-        item.tags = selectedTags
-        item.currentBin = currentBin
-
-        // Insert before any quantity mutations so InventoryMutations can
-        // attach new ItemInstance rows to a model-context-backed item.
-        if isNewItem {
-            modelContext.insert(item)
-        }
-
-        // Reconcile quantity. The form's `draft.unallocatedQuantity` /
-        // `binQuantity` are draft values; route the delta through
-        // InventoryMutations so the new `instances` shape and the
-        // legacy fields update in lockstep.
-        let desiredUnallocated = draft.unallocatedQuantity
-        let currentUnallocated = item.unallocatedInstanceCount
-        let unallocatedDelta = desiredUnallocated - currentUnallocated
-        if unallocatedDelta > 0 {
-            InventoryMutations.add(count: unallocatedDelta, of: item, to: nil, in: modelContext, dateAdded: draft.dateAdded)
-        } else if unallocatedDelta < 0 {
-            InventoryMutations.remove(count: -unallocatedDelta, of: item, from: nil, in: modelContext)
-        }
-
-        if let selectedBin = selectedBin, binQuantity > 0 {
-            // Move from unallocated → selected bin (preferred), then
-            // top up with fresh instances if not enough unallocated.
-            let unallocatedAvailable = item.unallocatedInstanceCount
-            let toMove = min(binQuantity, unallocatedAvailable)
-            let toAdd = binQuantity - toMove
-            if toMove > 0 {
-                InventoryMutations.moveUnallocated(count: toMove, of: item, to: selectedBin, in: modelContext)
-            }
-            if toAdd > 0 {
-                InventoryMutations.add(count: toAdd, of: item, to: selectedBin, in: modelContext, dateAdded: draft.dateAdded)
-            }
-        }
-
-        try? modelContext.save()
-
-        // After committing the edit: if the user changed shelf life on
-        // an item with instances, surface the bulk recompute prompt.
-        // Static expirations don't auto-update, so we offer to push the
-        // new formula across every active unit. Skip for brand-new
-        // items (their instances were just created with the right
-        // formula already).
-        let shelfLifeChanged = !isNewItem && draft.originalShelfLifeYears != draft.shelfLifeYears
-        let hasActiveInstances = item.activeInstances.count > 0
-        if shelfLifeChanged && hasActiveInstances {
+        if outcome.shouldPromptShelfLifeRecompute {
             showingShelfLifeRecomputeAlert = true
-            draft.originalShelfLifeYears = draft.shelfLifeYears
         }
-
-        if isNewItem {
+        if outcome.wasNewItem {
             dismiss()
         } else {
             isEditing = false
@@ -1095,9 +943,7 @@ struct ItemDetailView: View {
     }
     
     private func deleteItem() {
-        item.resolveFaultsForDeletion()
-        modelContext.delete(item)
-        try? modelContext.save()
+        ItemDetailSave.performDelete(item, in: modelContext)
         dismiss()
     }
 
