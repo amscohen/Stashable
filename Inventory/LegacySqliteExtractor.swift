@@ -1,5 +1,5 @@
 //
-//  SqliteV5Extractor.swift
+//  LegacySqliteExtractor.swift
 //  Inventory
 //
 //  Reads a V5 SwiftData SQLite store *directly* via sqlite3 — no
@@ -37,7 +37,7 @@
 import Foundation
 import SQLite3
 
-enum SqliteV5ExtractorError: LocalizedError {
+enum LegacySqliteExtractorError: LocalizedError {
     case openFailed(Int32)
     case missingTable(String)
     case prepareFailed(String, Int32)
@@ -54,7 +54,7 @@ enum SqliteV5ExtractorError: LocalizedError {
     }
 }
 
-enum SqliteV5Extractor {
+enum LegacySqliteExtractor {
 
     /// Read the V5 store at `storeURL` into an `InventoryBackup` value.
     /// `_EXTERNAL_DATA` (if present) is resolved relative to
@@ -64,7 +64,7 @@ enum SqliteV5Extractor {
         let result = sqlite3_open_v2(storeURL.path, &db, SQLITE_OPEN_READONLY, nil)
         guard result == SQLITE_OK else {
             sqlite3_close(db)
-            throw SqliteV5ExtractorError.openFailed(result)
+            throw LegacySqliteExtractorError.openFailed(result)
         }
         defer { sqlite3_close(db) }
 
@@ -570,7 +570,7 @@ enum SqliteV5Extractor {
             try forEachRow(db: db, sql: sql) { stmt in
                 pairs.append((sqlite3_column_int64(stmt, 0), sqlite3_column_int64(stmt, 1)))
             }
-        } catch SqliteV5ExtractorError.prepareFailed {
+        } catch LegacySqliteExtractorError.prepareFailed {
             // Join tables only exist when there's at least one link;
             // empty stores legitimately don't have them.
             return []
@@ -646,7 +646,7 @@ enum SqliteV5Extractor {
                         return try? Data(contentsOf: extURL)
                     }
                 }
-                print("SqliteV5Extractor: unrecognized NSKeyedArchiver dict for Data column at \(idx); keys: \(dict.allKeys)")
+                print("LegacySqliteExtractor: unrecognized NSKeyedArchiver dict for Data column at \(idx); keys: \(dict.allKeys)")
                 return nil
             }
         }
@@ -690,10 +690,10 @@ enum SqliteV5Extractor {
                         return array
                     }
                 }
-                print("SqliteV5Extractor: unarchived [Data] column at \(idx) was \(type(of: unarchived)), not [Data]/NSArray")
+                print("LegacySqliteExtractor: unarchived [Data] column at \(idx) was \(type(of: unarchived)), not [Data]/NSArray")
             }
         } catch {
-            print("SqliteV5Extractor: NSKeyedUnarchiver failed for [Data] column at \(idx): \(error)")
+            print("LegacySqliteExtractor: NSKeyedUnarchiver failed for [Data] column at \(idx): \(error)")
         }
 
         // Fallback: maybe the column is a plain plist `[Data]` (some
@@ -808,7 +808,7 @@ enum SqliteV5Extractor {
         let prep = sqlite3_prepare_v2(db, sql, -1, &stmt, nil)
         guard prep == SQLITE_OK else {
             sqlite3_finalize(stmt)
-            throw SqliteV5ExtractorError.prepareFailed(sql, prep)
+            throw LegacySqliteExtractorError.prepareFailed(sql, prep)
         }
         defer { sqlite3_finalize(stmt) }
         while sqlite3_step(stmt) == SQLITE_ROW {

@@ -9,11 +9,12 @@
 //  source of per-unit truth; quantities come from
 //  `item.instances.filter(\.isActive).count`.
 //
-//  Migration path (mirrors V5→V6):
-//    1. Detect V6 store (v7 marker absent, v6 marker present, or
-//       just a V6-shape store on disk).
+//  Migration path (`PersistenceLoader.migrateLegacyToV7IfNeeded`):
+//    1. Detect a legacy store (v7 marker absent + store on disk).
+//       V5 and V6 are both V5-shape physically, so one pipeline
+//       handles either.
 //    2. Extract raw rows from the SQLite store via
-//       `SqliteV5Extractor` (V6 is V5-shape on disk).
+//       `LegacySqliteExtractor`.
 //    3. Snapshot the extracted JSON to `pre-v7-migration.json` as a
 //       safety net.
 //    4. Salvage V7-dropped legacy data during the subsequent

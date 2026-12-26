@@ -62,9 +62,6 @@ struct PersistenceRoot: View {
             // scenario starts hermetic. No production path sets this flag.
             if CommandLine.arguments.contains("-UI_TEST_RESET_STORE") {
                 try? PersistenceLoader.removeStoreOnDisk()
-                if let marker = PersistenceLoader.v6MigrationMarkerURL {
-                    try? FileManager.default.removeItem(at: marker)
-                }
                 if let marker = PersistenceLoader.v7MigrationMarkerURL {
                     try? FileManager.default.removeItem(at: marker)
                 }
@@ -110,15 +107,14 @@ enum PersistenceLoader {
         // file-copy per launch (cheap; bounded by retention).
         snapshotStoreOnDisk()
 
-        // Bring V5 stores up to V6 shape, then V6 up to V7 shape, via
-        // sqlite-direct extract → JSON → wipe → fresh import. Each step
-        // is idempotent on its own marker file; no-op once an install
-        // has reached that shape. Has to run BEFORE SwiftData touches
-        // the on-disk store, because we don't want the live schema to
-        // lightweight-migrate anything on its own — we want the atomic
-        // snapshotted path.
-        try migrateV5toV6IfNeeded()
-        try migrateV6toV7IfNeeded()
+        // Bring any legacy (V5- or V6-shape) store up to V7 via
+        // sqlite-direct extract → JSON → wipe → fresh import. Both
+        // legacy shapes are V5-shape on disk, so the single extractor
+        // handles them. Idempotent on `schema-v7.marker`. Runs BEFORE
+        // SwiftData touches the on-disk store — the lightweight
+        // migrator can't cross the V4→V5 model-identity boundary, so
+        // we need the atomic snapshotted path instead.
+        try migrateLegacyToV7IfNeeded()
 
         let schema = Schema(versionedSchema: InventorySchemaV7.self)
         // Local-only store. To enable CloudKit sync later, swap the line
@@ -402,129 +398,48 @@ enum PersistenceLoader {
         }
     }
 
-    // MARK: - V5 → V6 migration
+    // MARK: - Legacy → V7 migration
 
-    /// Marker file that signals "this store is V6-shape." Absence +
-    /// store-on-disk presence means we need to run the V5→V6 migration.
-    /// Lives next to the SwiftData store.
-    static var v6MigrationMarkerURL: URL? {
-        baseDirectory?.appendingPathComponent("schema-v6.marker")
-    }
-
-    /// Where the JSON snapshot taken during V5→V6 migration lives.
-    /// Survives a failed import so `PersistenceFailureView` can offer
-    /// it for re-import.
+    /// Where the JSON snapshot taken during the (historical) V5→V6
+    /// migration lives. The migration itself is gone — V5 stores now
+    /// go straight to V7 — but installs that already ran it may have
+    /// the file on disk, so recovery views still read this path.
     static var preV6MigrationJSONURL: URL? {
         baseDirectory?.appendingPathComponent("pre-v6-migration.json")
     }
-
-    /// Run the V5→V6 schema migration if needed. Idempotent based on
-    /// the v6 marker file. Caller is `makeContainer()` before opening
-    /// the live SwiftData container — once the production cutover
-    /// flips `makeContainer()` to V6, this must run first so an
-    /// existing V5 store is brought up to V6 shape.
-    ///
-    /// Failure semantics:
-    /// - Marker already present → no-op return.
-    /// - No prior store on disk (fresh install) → write marker, return.
-    /// - Extraction throws → V5 store untouched, error propagates.
-    ///   `PersistenceFailureView` surfaces with restore options.
-    /// - Wipe / V6-open / import throws after extraction → the
-    ///   pre-v6 JSON snapshot exists on disk; PersistenceFailureView
-    ///   offers it for re-import.
-    /// - Marker write throws → V6 store is populated, but the next
-    ///   launch will re-migrate (no-op-ish: no V5 store, so the
-    ///   "fresh install" branch fires and just writes the marker).
-    @MainActor
-    static func migrateV5toV6IfNeeded() throws {
-        let fm = FileManager.default
-        guard let markerURL = v6MigrationMarkerURL else {
-            // Bad sandbox; don't try to migrate without somewhere to
-            // record success — caller will get the same error opening
-            // the container itself.
-            return
-        }
-        if fm.fileExists(atPath: markerURL.path) { return }
-
-        guard let storeURL = defaultStoreURL,
-              fm.fileExists(atPath: storeURL.path) else {
-            // Fresh install: no migration to do; just record that
-            // we're V6-shape so future launches skip this check.
-            try writeV6Marker()
-            return
-        }
-
-        // Extract V5 → InventoryBackup. SQLite-direct, no SwiftData
-        // container opened, so no V5-frozen @Model classes load.
-        let backup = try SqliteV5Extractor.extract(from: storeURL)
-
-        // Snapshot to pre-v6 JSON BEFORE the destructive wipe.
-        if let preURL = preV6MigrationJSONURL {
-            let json = try InventoryBackupService.encode(backup)
-            try json.write(to: preURL, options: .atomic)
-        }
-
-        // Wipe the V5 store + sidecars + external blobs.
-        try removeStoreOnDisk()
-
-        // Open a fresh V6 container, no migration plan needed.
-        // Pass `url:` explicitly so the override-aware
-        // `defaultStoreURL` is honored under tests.
-        let v6Schema = Schema(versionedSchema: InventorySchemaV6.self)
-        let v6Config = ModelConfiguration(
-            schema: v6Schema,
-            url: storeURL,
-            allowsSave: true,
-            cloudKitDatabase: .none
-        )
-        let v6Container = try ModelContainer(for: v6Schema, configurations: [v6Config])
-
-        // Import the extracted data.
-        try InventoryBackupService.replaceAll(
-            with: backup,
-            in: v6Container.mainContext
-        )
-
-        // Mark migration complete. Container goes out of scope at
-        // function return; the caller's makeContainer() reopens the
-        // now-populated V6 store.
-        try writeV6Marker()
-    }
-
-    /// Write the v6 marker file. Idempotent — overwrites an existing
-    /// marker with current timestamp content.
-    private static func writeV6Marker() throws {
-        guard let url = v6MigrationMarkerURL else { return }
-        let content = "schema-v6 migrated at \(Date())\n".data(using: .utf8) ?? Data()
-        try content.write(to: url, options: .atomic)
-    }
-
-    // MARK: - V6 → V7 migration (staged)
 
     /// Marker written once a store has reached V7 shape.
     static var v7MigrationMarkerURL: URL? {
         baseDirectory?.appendingPathComponent("schema-v7.marker")
     }
 
-    /// JSON snapshot taken during V6→V7 migration. Survives a failed
-    /// import so `PersistenceFailureView` can offer it for re-import.
+    /// JSON snapshot taken during the legacy→V7 migration. Survives a
+    /// failed import so `PersistenceFailureView` can offer it for
+    /// re-import.
     static var preV7MigrationJSONURL: URL? {
         baseDirectory?.appendingPathComponent("pre-v7-migration.json")
     }
 
-    /// Bring a V6 store up to V7 shape. Same sqlite-direct snapshot /
-    /// wipe / import pattern as V5→V6. V6 is currently V5-shape on
-    /// disk (see `InventorySchemaV6` header), so `SqliteV5Extractor`
-    /// reads it without change. The salvage of per-storage legacy
-    /// fields (`instanceQRDates`, `notes`) into their instance-side
-    /// homes happens inside `InventoryBackupService.replaceAll` during
-    /// the import.
+    /// Bring any legacy (V5- or V6-shape) store up to V7. Both legacy
+    /// shapes are V5-shape on disk — V6 was never released with a
+    /// different physical layout — so `LegacySqliteExtractor` reads
+    /// them identically. The per-storage legacy fields
+    /// (`instanceQRDates`, `notes`) are salvaged onto their
+    /// instance-side homes inside `InventoryBackupService.replaceAll`
+    /// during the import.
+    ///
+    /// Failure semantics:
+    /// - V7 marker present → no-op return.
+    /// - No prior store on disk (fresh install) → write marker, return.
+    /// - Extraction throws → legacy store untouched, error propagates;
+    ///   `PersistenceFailureView` surfaces with restore options.
+    /// - Wipe / V7-open / import throws after extraction → the
+    ///   pre-v7 JSON snapshot exists on disk;
+    ///   `PersistenceFailureView` offers it for re-import.
     @MainActor
-    static func migrateV6toV7IfNeeded() throws {
+    static func migrateLegacyToV7IfNeeded() throws {
         let fm = FileManager.default
-        guard let markerURL = v7MigrationMarkerURL else {
-            return
-        }
+        guard let markerURL = v7MigrationMarkerURL else { return }
         if fm.fileExists(atPath: markerURL.path) { return }
 
         guard let storeURL = defaultStoreURL,
@@ -533,7 +448,7 @@ enum PersistenceLoader {
             return
         }
 
-        let backup = try SqliteV5Extractor.extract(from: storeURL)
+        let backup = try LegacySqliteExtractor.extract(from: storeURL)
 
         if let preURL = preV7MigrationJSONURL {
             let json = try InventoryBackupService.encode(backup)

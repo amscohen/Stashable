@@ -1,19 +1,13 @@
 //
-//  MigrationV6toV7Tests.swift
+//  MigrationLegacyToV7Tests.swift
 //  InventoryTests
 //
-//  End-to-end coverage for `PersistenceLoader.migrateV6toV7IfNeeded`.
-//  Red-first: `migrateV6toV7IfNeeded` currently throws
-//  `V7MigrationError.notImplemented`. Every happy-path test below is
-//  expected to fail until V7 lands, and every "no-op / idempotent /
-//  fresh install" test asserts the invariants we want preserved once
-//  the real migration is wired up.
-//
-//  Tests mirror `MigrationV5toV6Tests`: each one redirects
-//  PersistenceLoader to a temp directory via
-//  `overrideBaseDirectory`, seeds a V6 store (or doesn't, for the
-//  fresh-install case), runs the migration, and verifies the
-//  outcome.
+//  End-to-end coverage for `PersistenceLoader.migrateLegacyToV7IfNeeded`,
+//  which brings any legacy (V5- or V6-shape) store up to V7 shape via
+//  the sqlite-direct extract → JSON snapshot → wipe → fresh import
+//  pattern. V5 and V6 are both V5-shape on disk, so we seed with V5
+//  here; the migration pipeline is agnostic to which legacy label
+//  the store carried.
 //
 
 import Foundation
@@ -21,9 +15,9 @@ import Testing
 import SwiftData
 @testable import Stashable
 
-@Suite("V6 → V7 migration", .serialized)
+@Suite("Legacy → V7 migration", .serialized)
 @MainActor
-struct MigrationV6toV7Tests {
+struct MigrationLegacyToV7Tests {
 
     /// Per-test temp directory + cleanup. Sets/tears down the
     /// PersistenceLoader override so production paths read from here.
@@ -31,7 +25,7 @@ struct MigrationV6toV7Tests {
         let dir: URL
         init() throws {
             dir = FileManager.default.temporaryDirectory
-                .appendingPathComponent("v6tov7-\(UUID().uuidString)")
+                .appendingPathComponent("legacy-to-v7-\(UUID().uuidString)")
             try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
             PersistenceLoader.overrideBaseDirectory = dir
         }
@@ -41,17 +35,17 @@ struct MigrationV6toV7Tests {
         }
     }
 
-    /// Build a populated V6 store under `PersistenceLoader.defaultStoreURL`.
+    /// Build a populated legacy (V5-shape) store under `PersistenceLoader.defaultStoreURL`.
     /// The ItemBinStorage legacy-data salvage is covered independently
     /// in `InventoryBackupV7UpgradeTests` (which drives
     /// `InventoryBackupService.replaceAll` with hand-rolled DTOs).
     /// Here we just verify that Item / Bin / ItemInstance data survives
     /// the extract → wipe → fresh-container → replay round trip.
-    private func seedV6Store() throws {
+    private func seedLegacyStore() throws {
         guard let storeURL = PersistenceLoader.defaultStoreURL else {
             throw NSError(domain: "test", code: 0)
         }
-        let schema = Schema(versionedSchema: InventorySchemaV6.self)
+        let schema = Schema(versionedSchema: InventorySchemaV5.self)
         let config = ModelConfiguration(
             schema: schema, url: storeURL, allowsSave: true, cloudKitDatabase: .none
         )
@@ -73,7 +67,7 @@ struct MigrationV6toV7Tests {
     func freshInstallWritesMarker() throws {
         let env = try TempEnv()
 
-        try PersistenceLoader.migrateV6toV7IfNeeded()
+        try PersistenceLoader.migrateLegacyToV7IfNeeded()
 
         let marker = PersistenceLoader.v7MigrationMarkerURL
         #expect(marker != nil)
@@ -89,13 +83,13 @@ struct MigrationV6toV7Tests {
     @Test("v7 marker present → no-op (no error, no side effects)")
     func markerPresentIsNoOp() throws {
         let env = try TempEnv()
-        try seedV6Store()
+        try seedLegacyStore()
         let marker = try #require(PersistenceLoader.v7MigrationMarkerURL)
         try Data("already migrated".utf8).write(to: marker)
         let storeURL = try #require(PersistenceLoader.defaultStoreURL)
         let preStoreSize = try FileManager.default.attributesOfItem(atPath: storeURL.path)[.size] as? Int
 
-        try PersistenceLoader.migrateV6toV7IfNeeded()
+        try PersistenceLoader.migrateLegacyToV7IfNeeded()
 
         let postStoreSize = try FileManager.default.attributesOfItem(atPath: storeURL.path)[.size] as? Int
         #expect(preStoreSize == postStoreSize)
@@ -104,12 +98,12 @@ struct MigrationV6toV7Tests {
         _ = env
     }
 
-    @Test("V6 store migrates: marker written, pre-migration JSON snapshot taken, data survives")
+    @Test("Legacy store migrates: marker written, pre-migration JSON snapshot taken, data survives")
     func happyPath() throws {
         let env = try TempEnv()
-        try seedV6Store()
+        try seedLegacyStore()
 
-        try PersistenceLoader.migrateV6toV7IfNeeded()
+        try PersistenceLoader.migrateLegacyToV7IfNeeded()
 
         let marker = try #require(PersistenceLoader.v7MigrationMarkerURL)
         #expect(FileManager.default.fileExists(atPath: marker.path))
@@ -141,13 +135,13 @@ struct MigrationV6toV7Tests {
     @Test("Idempotent: second call after success is a no-op")
     func idempotentOnSecondCall() throws {
         let env = try TempEnv()
-        try seedV6Store()
+        try seedLegacyStore()
 
-        try PersistenceLoader.migrateV6toV7IfNeeded()
+        try PersistenceLoader.migrateLegacyToV7IfNeeded()
         let preURL = try #require(PersistenceLoader.preV7MigrationJSONURL)
         let firstSnapshotSize = try FileManager.default.attributesOfItem(atPath: preURL.path)[.size] as? Int
 
-        try PersistenceLoader.migrateV6toV7IfNeeded()
+        try PersistenceLoader.migrateLegacyToV7IfNeeded()
         let secondSnapshotSize = try FileManager.default.attributesOfItem(atPath: preURL.path)[.size] as? Int
 
         #expect(firstSnapshotSize == secondSnapshotSize,
@@ -155,14 +149,14 @@ struct MigrationV6toV7Tests {
         _ = env
     }
 
-    @Test("Corrupted V6 store: migration throws; store untouched; no v7 marker")
+    @Test("Corrupted legacy store: migration throws; store untouched; no v7 marker")
     func corruptedStoreLeavesEverythingIntact() throws {
         let env = try TempEnv()
         let storeURL = try #require(PersistenceLoader.defaultStoreURL)
         try Data("not a database".utf8).write(to: storeURL)
 
         #expect(throws: (any Error).self) {
-            try PersistenceLoader.migrateV6toV7IfNeeded()
+            try PersistenceLoader.migrateLegacyToV7IfNeeded()
         }
 
         let content = try Data(contentsOf: storeURL)

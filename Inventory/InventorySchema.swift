@@ -5,35 +5,33 @@
 //  Schema versioning.
 //
 //  V7 is the live shape. `PersistenceLoader.makeContainer` opens
-//  containers against `InventorySchemaV7`. Existing stores are brought
-//  up to V7 in two staged steps keyed off marker files:
+//  containers against `InventorySchemaV7`. Any legacy (V5- or V6-shape)
+//  store on disk is brought up to V7 in a single pass by
+//  `migrateLegacyToV7IfNeeded`: sqlite-direct extract → JSON snapshot
+//  → wipe → fresh V7 import, keyed off `schema-v7.marker`. The import
+//  salvages the legacy `ItemBinStorage.instanceQRDates` map onto
+//  matching `ItemInstance.qrCode` nil slots and appends non-empty
+//  `ItemBinStorage.notes` to `Item.notes` with a
+//  `"\n\n[notes from <bin>]: …"` prefix.
 //
-//    1. `migrateV5toV6IfNeeded` — sqlite-direct extract → JSON
-//       snapshot → wipe → fresh V6 import. Writes `schema-v6.marker`.
-//    2. `migrateV6toV7IfNeeded` — same pattern against V7. Salvages
-//       the legacy `ItemBinStorage.instanceQRDates` map onto matching
-//       `ItemInstance.qrCode` nil slots and appends non-empty
-//       `ItemBinStorage.notes` to `Item.notes` with a
-//       `"\n\n[notes from <bin>]: …"` prefix. Writes
-//       `schema-v7.marker`.
+//  The migration does not use a SwiftData `MigrationStage` — the
+//  retro in `ENHANCEMENTS.md` explains why ("Wall #1": registering
+//  frozen + live `@Model` classes with the same name trips runtime
+//  metadata collisions).
 //
-//  Neither migration uses a SwiftData `MigrationStage` — the retro in
-//  `ENHANCEMENTS.md` explains why ("Wall #1": registering frozen +
-//  live `@Model` classes with the same name trips runtime metadata
-//  collisions).
-//
-//  `InventorySchemaV5` / `V6` are retained as frozen version
-//  identifiers that anchor the marker-file state machine. Their
-//  `models:` lists point at the current live classes — users with a
-//  V5- or V6-shape store on disk migrate through `SqliteV5Extractor`,
-//  which reads raw tables and tolerates missing columns (e.g.
-//  `ZUNALLOCATEDQUANTITY`) and absent tables (`ZITEMBINSTORAGE`).
+//  `InventorySchemaV5` is retained as a frozen version identifier
+//  used only by test fixtures that spin up a legacy-shape store.
+//  Its `models:` list points at the current live classes — users
+//  with a V5- or V6-shape store on disk migrate through
+//  `LegacySqliteExtractor`, which reads raw tables and tolerates
+//  missing columns (e.g. `ZUNALLOCATEDQUANTITY`) and absent tables
+//  (`ZITEMBINSTORAGE`).
 //
 //  V1–V4 SwiftData migration stages were deleted in the V6 sweep —
-//  they relied on frozen V1/V2/V3 `@Model` classes that tripped Wall
-//  #1 once V6 dropped fields. Ancient V1–V4 stores fall through to
-//  `PersistenceFailureView` for backup-restore recovery; vanishingly
-//  rare in practice since V5 shipped weeks ago.
+//  they relied on frozen V1/V2/V3 `@Model` classes that tripped
+//  Wall #1 once V6 dropped fields. Ancient V1–V4 stores fall through
+//  to `PersistenceFailureView` for backup-restore recovery;
+//  vanishingly rare in practice since V5 shipped weeks ago.
 //
 
 import Foundation
@@ -49,7 +47,7 @@ enum InventorySchemaV5: VersionedSchema {
         // marker file; the live classes it references have already
         // shed `ItemBinStorage` in the V7 cleanup pass. Users with a
         // real V5 store on disk still migrate through
-        // `SqliteV5Extractor`, which reads the raw ZITEMBINSTORAGE
+        // `LegacySqliteExtractor`, which reads the raw ZITEMBINSTORAGE
         // table with no help from this list.
         [
             Item.self,

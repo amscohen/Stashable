@@ -1,8 +1,8 @@
 //
-//  SqliteV5ExtractorTests.swift
+//  LegacySqliteExtractorTests.swift
 //  InventoryTests
 //
-//  Round-trips a populated V5 SwiftData store through `SqliteV5Extractor`
+//  Round-trips a populated V5 SwiftData store through `LegacySqliteExtractor`
 //  and verifies the resulting `InventoryBackup` matches what was inserted.
 //
 //  Foundation for the V5→V6 migration: if these tests pass, the
@@ -15,9 +15,9 @@ import Testing
 import SwiftData
 @testable import Stashable
 
-@Suite("SqliteV5Extractor round-trip", .serialized)
+@Suite("LegacySqliteExtractor round-trip", .serialized)
 @MainActor
-struct SqliteV5ExtractorTests {
+struct LegacySqliteExtractorTests {
 
     /// Helper to build a populated V5 store on disk and return its URL.
     /// Caller is responsible for cleanup of the returned URL's parent.
@@ -125,7 +125,7 @@ struct SqliteV5ExtractorTests {
         // Open + close the container so the empty store materializes on disk.
         _ = try ModelContainer(for: schema, configurations: [config])
 
-        let backup = try SqliteV5Extractor.extract(from: storeURL)
+        let backup = try LegacySqliteExtractor.extract(from: storeURL)
         #expect(backup.tags.isEmpty)
         #expect(backup.bins.isEmpty)
         #expect(backup.items.isEmpty)
@@ -138,7 +138,7 @@ struct SqliteV5ExtractorTests {
         let storeURL = try makePopulatedV5Store()
         defer { try? FileManager.default.removeItem(at: storeURL.deletingLastPathComponent()) }
 
-        let backup = try SqliteV5Extractor.extract(from: storeURL)
+        let backup = try LegacySqliteExtractor.extract(from: storeURL)
 
         // Tags
         #expect(backup.tags.count == 2)

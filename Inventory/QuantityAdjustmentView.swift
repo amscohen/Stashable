@@ -134,13 +134,9 @@ struct QuantityAdjustmentView: View {
     private func updateUnallocatedQuantity(to newValue: Int) {
         let delta = newValue - item.unallocatedInstanceCount
         if delta > 0 {
-            let added = InventoryMutations.add(
+            _ = InventoryMutations.add(
                 count: delta, of: item, to: nil, in: modelContext, dateAdded: adjustmentDate
             )
-            // Stamp the user's chosen date on the new instances *and*
-            // mirror onto the legacy item.dateAdded for V4 dual-write.
-            for inst in added { inst.dateAdded = adjustmentDate }
-            item.dateAdded = adjustmentDate
         } else if delta < 0 {
             InventoryMutations.remove(count: -delta, of: item, from: nil, in: modelContext)
         }

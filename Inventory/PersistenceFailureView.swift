@@ -56,11 +56,13 @@ struct PersistenceFailureView: View {
                     }
 
                     VStack(spacing: 12) {
-                        // Pre-migration JSON recovery: if the V6→V7 or
-                        // V5→V6 wipe succeeded but the import or reopen
-                        // after it failed, the on-disk snapshot covers
-                        // the exact data that got destroyed. Prefer the
-                        // newer (V7 bridge) file when both exist.
+                        // Pre-migration JSON recovery: if the legacy→V7
+                        // wipe succeeded but the import or reopen after
+                        // it failed, the on-disk snapshot covers the
+                        // exact data that got destroyed. Prefer the
+                        // newer (V7 bridge) file when both exist; the
+                        // V6 fallback is for installs upgraded through
+                        // the historical two-stage path.
                         if let preV7 = PersistenceLoader.preV7MigrationJSONURL,
                            FileManager.default.fileExists(atPath: preV7.path) {
                             Button {
