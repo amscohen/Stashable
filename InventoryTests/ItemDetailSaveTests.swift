@@ -16,19 +16,33 @@ import Testing
 import SwiftData
 @testable import Stashable
 
-@Suite("ItemDetailSave — save / merge / delete / dup gate", .serialized)
+@Suite("ItemDetailSave — save / merge / delete / dup gate")
 @MainActor
 struct ItemDetailSaveTests {
 
     // MARK: - Harness
 
-    private func makeContainer() throws -> ModelContainer {
+    /// Shared across every test case in the suite. Spinning up 30+
+    /// fresh `ModelContainer`s in one process (one per test) churns
+    /// SwiftData's process-wide type metadata hard enough to tear
+    /// down with `EXC_BREAKPOINT` on the way out. One container +
+    /// fresh `ModelContext` per test is cheap and stable.
+    private static let sharedContainer: ModelContainer = {
         let schema = Schema([
             Item.self, FoodItem.self, Bin.self,
             ItemInstance.self, CustomUnit.self, Tag.self,
         ])
         let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: true)
-        return try ModelContainer(for: schema, configurations: [config])
+        // Force-try: in-memory container creation can't realistically
+        // fail; if it does the whole suite can't run anyway.
+        return try! ModelContainer(for: schema, configurations: [config])
+    }()
+
+    /// Fresh isolated `ModelContext` on top of the shared container.
+    /// Each test owns its context, so inserts don't leak across tests
+    /// even though the container is shared.
+    private func makeContainer() throws -> ModelContext {
+        ModelContext(Self.sharedContainer)
     }
 
     /// Fresh item not yet attached to a context — the "new item"
@@ -46,7 +60,7 @@ struct ItemDetailSaveTests {
 
     @Test("name is trimmed before assignment")
     func nameTrimmed() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = freshItem()
         let draft = freshDraft(item)
         draft.name = "  Beans  "
@@ -63,7 +77,7 @@ struct ItemDetailSaveTests {
 
     @Test("empty barcode leaves existing untouched")
     func emptyBarcodePreserved() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = Item(name: "Beans"); item.barcode = "100"
         ctx.insert(item)
         let draft = ItemDetailDraft(item: item); draft.barcode = ""
@@ -81,7 +95,7 @@ struct ItemDetailSaveTests {
 
     @Test("new item with empty QR gets a minted ITM-prefixed one")
     func newItemMintsQR() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = freshItem()
         let draft = freshDraft(item)
         draft.name = "Beans"
@@ -99,7 +113,7 @@ struct ItemDetailSaveTests {
 
     @Test("existing item with empty QR is NOT auto-minted")
     func existingItemNoMint() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = Item(name: "Beans"); item.qrCode = nil
         ctx.insert(item)
         let draft = ItemDetailDraft(item: item); draft.qrCode = ""
@@ -117,7 +131,7 @@ struct ItemDetailSaveTests {
 
     @Test("typed QR value wins over auto-mint even on new item")
     func typedQRWins() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = freshItem()
         let draft = freshDraft(item); draft.qrCode = "ITM-TYPED"
 
@@ -133,7 +147,7 @@ struct ItemDetailSaveTests {
 
     @Test("empty price → nil; comma price parses")
     func priceParsing() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = freshItem()
         let draft = freshDraft(item); draft.price = ""
 
@@ -160,7 +174,7 @@ struct ItemDetailSaveTests {
 
     @Test("structured measurement writes when both halves populated")
     func measurementWritten() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = freshItem()
         let draft = freshDraft(item)
         draft.defaultMeasurementValueText = "12"
@@ -179,7 +193,7 @@ struct ItemDetailSaveTests {
 
     @Test("partial measurement nils out the field")
     func partialMeasurementNils() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = Item(name: "X")
         item.defaultMeasurement = StashableMeasurement(value: 1, unitIdentifier: "oz")
         ctx.insert(item)
@@ -198,7 +212,7 @@ struct ItemDetailSaveTests {
 
     @Test("thumbnailIndex clamps to photo count")
     func thumbnailClamp() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = freshItem()
         let draft = freshDraft(item)
         let photos = [Data([1, 2]), Data([3, 4])]
@@ -216,7 +230,7 @@ struct ItemDetailSaveTests {
 
     @Test("thumbnailIndex with zero photos clamps to 0")
     func thumbnailClampZero() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = freshItem()
         let draft = freshDraft(item)
 
@@ -232,7 +246,7 @@ struct ItemDetailSaveTests {
 
     @Test("tags are assigned verbatim")
     func tagsAssigned() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let tagA = Tag(name: "Red", color: "#FF0000")
         let tagB = Tag(name: "Blue", color: "#0000FF")
         ctx.insert(tagA); ctx.insert(tagB)
@@ -253,7 +267,7 @@ struct ItemDetailSaveTests {
 
     @Test("unallocated delta +3 adds three unallocated instances")
     func unallocatedAddPositive() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = freshItem()
         let draft = freshDraft(item); draft.name = "X"
         draft.unallocatedQuantity = 3
@@ -270,7 +284,7 @@ struct ItemDetailSaveTests {
 
     @Test("unallocated delta -2 removes two unallocated instances")
     func unallocatedRemoveNegative() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = Item(name: "X"); ctx.insert(item)
         InventoryMutations.add(count: 5, of: item, to: nil, in: ctx)
         let draft = ItemDetailDraft(item: item)
@@ -288,7 +302,7 @@ struct ItemDetailSaveTests {
 
     @Test("unallocated delta 0 is a no-op")
     func unallocatedNoOp() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = Item(name: "X"); ctx.insert(item)
         InventoryMutations.add(count: 2, of: item, to: nil, in: ctx)
         let draft = ItemDetailDraft(item: item)  // mirrors 2
@@ -305,7 +319,7 @@ struct ItemDetailSaveTests {
 
     @Test("selectedBin with enough unallocated → moves, doesn't add")
     func binTargetMoves() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = Item(name: "X"); ctx.insert(item)
         let bin = Bin(name: "Pantry"); ctx.insert(bin)
         InventoryMutations.add(count: 5, of: item, to: nil, in: ctx)
@@ -325,7 +339,7 @@ struct ItemDetailSaveTests {
 
     @Test("selectedBin exceeds unallocated → moves what's available, adds the rest")
     func binTargetMovesAndAdds() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = Item(name: "X"); ctx.insert(item)
         let bin = Bin(name: "Pantry"); ctx.insert(bin)
         InventoryMutations.add(count: 2, of: item, to: nil, in: ctx)
@@ -346,7 +360,7 @@ struct ItemDetailSaveTests {
 
     @Test("binQuantity 0 does nothing even with a selectedBin")
     func binTargetZero() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = Item(name: "X"); ctx.insert(item)
         let bin = Bin(name: "Pantry"); ctx.insert(bin)
         InventoryMutations.add(count: 2, of: item, to: nil, in: ctx)
@@ -369,7 +383,7 @@ struct ItemDetailSaveTests {
     @Test("new item with pending nutrition facts promotes to FoodItem")
     @available(iOS 26.0, *)
     func foodItemPromotion() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = freshItem()
         let draft = freshDraft(item); draft.name = "Yogurt"
         let facts = NutritionFacts()
@@ -389,7 +403,7 @@ struct ItemDetailSaveTests {
     @Test("existing item with nutrition facts takes them without promotion")
     @available(iOS 26.0, *)
     func existingItemNoPromotion() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = Item(name: "Beans"); ctx.insert(item)
         let draft = ItemDetailDraft(item: item)
         let facts = NutritionFacts()
@@ -409,7 +423,7 @@ struct ItemDetailSaveTests {
 
     @Test("wasNewItem true for a fresh item, false for an existing one")
     func wasNewItemSignal() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
 
         let fresh = freshItem()
         let o1 = ItemDetailSave.performSave(
@@ -436,7 +450,7 @@ struct ItemDetailSaveTests {
 
     @Test("shelf-life unchanged → no prompt")
     func shelfLifeUnchangedNoPrompt() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = Item(name: "X"); item.shelfLifeYears = 3; ctx.insert(item)
         InventoryMutations.add(count: 1, of: item, to: nil, in: ctx)
         let draft = ItemDetailDraft(item: item)  // mirrors 3 / originalShelfLifeYears 3
@@ -453,7 +467,7 @@ struct ItemDetailSaveTests {
 
     @Test("shelf-life changed with active instances → prompt")
     func shelfLifeChangedActivePrompts() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = Item(name: "X"); item.shelfLifeYears = 2; ctx.insert(item)
         InventoryMutations.add(count: 2, of: item, to: nil, in: ctx)
         let draft = ItemDetailDraft(item: item)
@@ -473,7 +487,7 @@ struct ItemDetailSaveTests {
 
     @Test("shelf-life changed but no active instances → no prompt")
     func shelfLifeChangedNoInstancesNoPrompt() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = Item(name: "X"); item.shelfLifeYears = 2; ctx.insert(item)
         let draft = ItemDetailDraft(item: item)
         draft.shelfLifeYears = 5
@@ -490,7 +504,7 @@ struct ItemDetailSaveTests {
 
     @Test("shelf-life changed on a BRAND-NEW item → no prompt")
     func shelfLifeChangedNewItemNoPrompt() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = freshItem()  // not yet in a context
         let draft = freshDraft(item)
         draft.shelfLifeYears = 5  // was 1 via Item default
@@ -510,7 +524,7 @@ struct ItemDetailSaveTests {
 
     @Test("merge adds draft quantity (min 1) to existing item")
     func mergeAddsQty() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let existing = Item(name: "Beans"); ctx.insert(existing)
         let draft = ItemDetailDraft(item: Item(name: ""))
         draft.unallocatedQuantity = 3
@@ -524,7 +538,7 @@ struct ItemDetailSaveTests {
 
     @Test("merge with zero draft qty still adds 1")
     func mergeMinimumOne() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let existing = Item(name: "Beans"); ctx.insert(existing)
         let draft = ItemDetailDraft(item: Item(name: ""))
         draft.unallocatedQuantity = 0
@@ -539,7 +553,7 @@ struct ItemDetailSaveTests {
 
     @Test("merge splits between bin and unallocated when binQuantity < draftQty")
     func mergeBinSplit() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let existing = Item(name: "Beans"); ctx.insert(existing)
         let bin = Bin(name: "Pantry"); ctx.insert(bin)
         let draft = ItemDetailDraft(item: Item(name: ""))
@@ -555,7 +569,7 @@ struct ItemDetailSaveTests {
 
     @Test("merge appends draft notes to existing, with newline when both present")
     func mergeNotesAppend() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let existing = Item(name: "Beans"); existing.notes = "prior"; ctx.insert(existing)
         let draft = ItemDetailDraft(item: Item(name: ""))
         draft.notes = "fresh"
@@ -570,7 +584,7 @@ struct ItemDetailSaveTests {
 
     @Test("merge into empty existing notes: no leading newline")
     func mergeNotesFirstEntry() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let existing = Item(name: "Beans"); existing.notes = ""; ctx.insert(existing)
         let draft = ItemDetailDraft(item: Item(name: ""))
         draft.notes = "fresh"
@@ -585,7 +599,7 @@ struct ItemDetailSaveTests {
 
     @Test("merge photos: dedup by content against existing")
     func mergePhotosDedup() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let dup = Data([1, 2])
         let existing = Item(name: "Beans"); existing.photos = [dup]; ctx.insert(existing)
         let draft = ItemDetailDraft(item: Item(name: ""))
@@ -606,25 +620,32 @@ struct ItemDetailSaveTests {
 
     @Test("delete removes the item from the context")
     func deleteRemoves() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = Item(name: "X"); ctx.insert(item)
         try ctx.save()
-        #expect(try ctx.fetch(FetchDescriptor<Item>()).count == 1)
+        let id = item.persistentModelID
+        #expect(try ctx.fetch(FetchDescriptor<Item>()).contains { $0.persistentModelID == id })
 
         ItemDetailSave.performDelete(item, in: ctx)
-        #expect(try ctx.fetch(FetchDescriptor<Item>()).count == 0)
+        #expect(try !ctx.fetch(FetchDescriptor<Item>()).contains { $0.persistentModelID == id })
     }
 
     @Test("delete cascades to child instances")
     func deleteCascadesInstances() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let item = Item(name: "X"); ctx.insert(item)
         InventoryMutations.add(count: 3, of: item, to: nil, in: ctx)
         try ctx.save()
-        #expect(try ctx.fetch(FetchDescriptor<ItemInstance>()).count == 3)
+        let itemID = item.persistentModelID
+        let instanceCountForThisItem: (ModelContext) throws -> Int = { ctx in
+            try ctx.fetch(FetchDescriptor<ItemInstance>())
+                .filter { $0.item?.persistentModelID == itemID }
+                .count
+        }
+        #expect(try instanceCountForThisItem(ctx) == 3)
 
         ItemDetailSave.performDelete(item, in: ctx)
-        #expect(try ctx.fetch(FetchDescriptor<ItemInstance>()).isEmpty,
+        #expect(try instanceCountForThisItem(ctx) == 0,
                 "Item → ItemInstance is cascade; delete must take the units with it")
     }
 
@@ -670,7 +691,7 @@ struct ItemDetailSaveTests {
 
     @Test("buildDuplicateCandidate: tag IDs are gathered into a Set")
     func dupCandidateTagIDs() throws {
-        let ctx = try makeContainer().mainContext
+        let ctx = try makeContainer()
         let a = Tag(name: "A", color: "#000000")
         let b = Tag(name: "B", color: "#000000")
         ctx.insert(a); ctx.insert(b)
